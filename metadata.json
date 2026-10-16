@@ -1,0 +1,6 @@
+{
+  "name": "Mchat — Steganographic Protocol",
+  "description": "Ultra-premium dark-mode steganographic messaging client executing the Mchat protocol with double-layer authentication, decoy chats, hyperrealistic AI cover generation, and ephemeral micro-gesture TTL reveals.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

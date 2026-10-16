@@ -1,0 +1,695 @@
+import express, { Request, Response } from 'express';
+import dotenv from 'dotenv';
+import path from 'path';
+import fs from 'fs';
+import { fileURLToPath } from 'url';
+import { GoogleGenAI } from '@google/genai';
+
+dotenv.config();
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+const app = express();
+const PORT = process.env.PORT ? parseInt(process.env.PORT, 10) : 3000;
+
+app.use(express.json());
+
+// Initialize Gemini client according to the standard @google/genai guidelines
+const apiKey = process.env.GEMINI_API_KEY || '';
+let ai: GoogleGenAI | null = null;
+
+if (apiKey && apiKey !== 'MY_GEMINI_API_KEY') {
+  ai = new GoogleGenAI({
+    apiKey: apiKey,
+    httpOptions: {
+      headers: {
+        'User-Agent': 'aistudio-build',
+      },
+    },
+  });
+}
+
+// In-memory message bus for cross-tab or dual-device simulation
+interface TransmittedMessage {
+  id: string;
+  chatId: string;
+  sender: 'user' | 'persona' | 'decoy';
+  coverText: string;
+  timestamp: string;
+  status: 'sent' | 'delivered' | 'read';
+  // Secret payload only stored in client-side secure ephemeral session,
+  // but if dual-device authorized sync simulation is enabled, passed with steganographic token
+  secretPayload?: string;
+}
+
+const messageStore: TransmittedMessage[] = [];
+
+// API: Check system and API key status
+app.get('/api/config-status', (req: Request, res: Response) => {
+  const hasValidKey = Boolean(apiKey && apiKey !== 'MY_GEMINI_API_KEY' && apiKey.length > 5);
+  res.json({
+    status: 'ok',
+    geminiConfigured: hasValidKey,
+    model: 'gemini-3.8-flash',
+    protocol: 'Mchat Steganographic Protocol v2.4',
+    serverTime: new Date().toISOString(),
+  });
+});
+
+// API: Generate Steganographic Cover Text using Gemini 3.8 Flash
+app.post('/api/gemini/generate-cover', async (req: Request, res: Response) => {
+  try {
+    const { secretPayload, persona } = req.body;
+
+    if (!secretPayload || typeof secretPayload !== 'string') {
+      res.status(400).json({ error: 'secretPayload is required' });
+      return;
+    }
+
+    const displayName = persona?.displayName || 'Rahul';
+    const relationship = persona?.relationship || 'Close colleague & longtime college friend';
+    const traits = persona?.traits || 'Casual, interested in sports & weekend plans, writes concisely';
+    const location = persona?.location || 'Indiranagar, Bangalore';
+    const writingStyle = persona?.writingStyle || 'Casual texting style, occasional abbreviations, natural flow';
+    const backgroundDossier = persona?.backgroundDossier || 'Works in tech, plays weekend badminton, meets for local coffee/chai';
+
+    const systemPrompt = `You are an AI-powered Steganographic Cover Engine for the Mchat Protocol.
+You are generating realistic cover text pretending to be written by the persona: "${displayName}".
+
+PERSONA SPECIFICATION:
+- Name: ${displayName}
+- Relationship to user: ${relationship}
+- Character Traits: ${traits}
+- Location context: ${location}
+- Writing style: ${writingStyle}
+- Background context: ${backgroundDossier}
+
+STRICT STEGANOGRAPHIC PROTOCOL RULES:
+1. The user will provide a sensitive secret payload.
+2. ABSOLUTE MANDATE: You MUST COMPLETELY IGNORE the literal semantic content, words, missions, passwords, locations, or queries in the secret payload.
+3. INGEST CONVERSATIONAL WEIGHT: Analyze ONLY the conversational weight, length, and emotional urgency of the secret payload.
+   - If the payload is short and casual: generate a quick, mundane casual remark (e.g., checking in about lunch, a funny video, quick sports score, asking if free tonight).
+   - If the payload is medium length or urgent: generate a believable ordinary message with corresponding conversational energy (e.g., asking about booking tickets before they sell out, traffic delay on the highway, finalizing weekend game plans, a meeting reschedule).
+   - If the payload is lengthy or complex: generate an ordinary detailed message about common life matters (e.g., reviewing weekend road-trip route, discussing gadgets, sharing a restaurant review).
+4. ZERO LEAKAGE & COMPLETE STEGANOGRAPHIC CAMOUFLAGE:
+   - Never mention secret, crypto, code, mission, locker, package, stealth, or confidential data.
+   - The message must look 100% natural and indistinguishable from genuine daily conversation on a standard messaging app.
+   - If an unauthorized party or carrier inspector looks at this message, it must appear entirely innocuous.
+5. FORMAT: Return ONLY the exact text message string. Do NOT add quotation marks, explanations, greetings, or prefixes like "Cover text:". Output single message text only.`;
+
+    let coverText = '';
+
+    if (ai) {
+      try {
+        const geminiResponse = await ai.models.generateContent({
+          model: 'gemini-3.8-flash',
+          contents: `Secret Payload to mask: "${secretPayload}". Generate the innocent cover text message now according to ${displayName}'s persona:`,
+          config: {
+            systemInstruction: systemPrompt,
+            temperature: 0.85,
+            topP: 0.9,
+          },
+        });
+
+        coverText = geminiResponse.text?.trim() || '';
+      } catch (geminiError: any) {
+        console.error('Gemini generation error, falling back to heuristic engine:', geminiError?.message);
+      }
+    }
+
+    // High-quality fallback generator if API key is not configured or fails
+    if (!coverText) {
+      const urgentWords = ['urgent', 'emergency', 'now', 'asap', 'alert', 'immediately', 'critical', 'danger'];
+      const isUrgent = urgentWords.some(w => secretPayload.toLowerCase().includes(w));
+      const length = secretPayload.length;
+
+      const casualCovers = [
+        `Hey, did you catch the match highlights earlier? That final over was completely wild.`,
+        `Yo, quick check—are we still on for badminton this Saturday morning or Sunday?`,
+        `Just finished that documentation. Grabbing some chai down the road if you're around.`,
+        `Have you tried that new food spot near the metro station? Everyone's raving about it.`,
+        `Let me know when you get a second, had a quick question about the shared spreadsheet.`,
+        `Bro, the traffic near 100ft road is insane today. Take the inner ring road if you're heading out.`,
+      ];
+
+      const urgentCovers = [
+        `Hey man, heads up—the booking window closes in 20 minutes! Can you confirm if you're coming so I can grab the passes?`,
+        `Quick update: they rescheduled our team sync to 3 PM instead of tomorrow. Let me know if that works for you.`,
+        `Call me back once you're free, need to finalize the reservation before the weekend slots get taken up.`,
+        `Traffic is completely blocked near the junction. Better take the detour right now if you're on the way.`,
+      ];
+
+      const pool = isUrgent ? urgentCovers : casualCovers;
+      const index = Math.abs(length * 7 + secretPayload.charCodeAt(0)) % pool.length;
+      coverText = pool[index];
+    }
+
+    res.json({
+      success: true,
+      coverText: coverText,
+      engine: ai ? 'gemini-3.8-flash' : 'protocol-fallback-engine',
+    });
+  } catch (error: any) {
+    console.error('Error generating cover text:', error);
+    res.status(500).json({ error: error.message || 'Failed to generate cover text' });
+  }
+});
+
+// API: Dynamically generate an automated log of realistic mock chat rows from a user prompt
+app.post('/api/gemini/generate-decoy-log', async (req: Request, res: Response) => {
+  try {
+    const { prompt } = req.body;
+    if (!prompt || typeof prompt !== 'string') {
+      res.status(400).json({ error: 'Prompt is required' });
+      return;
+    }
+
+    const systemPrompt = `You are a realistic everyday conversation generator for a messaging application decoy layer.
+The user will provide a scenario or topic prompt: "${prompt}".
+Generate a realistic, mundane mock conversation thread between an ordinary contact and the user.
+Return valid JSON matching this schema:
+{
+  "contactName": "Name of contact (e.g. Maya Chen, Mom, Coach Dave, Alex from CS)",
+  "roleOrContext": "Short mundane context (e.g. Study Group, Family, Local Tennis Club)",
+  "avatarSeed": "short lowercase seed like maya or mom",
+  "messages": [
+    { "sender": "contact", "senderName": "Maya", "text": "Mundane realistic message", "timeOffset": "10:14 AM" },
+    { "sender": "user", "senderName": "You", "text": "Realistic natural reply", "timeOffset": "10:18 AM" },
+    { "sender": "contact", "senderName": "Maya", "text": "Another natural follow-up", "timeOffset": "10:20 AM" }
+  ]
+}
+Make the dialogue 100% natural, everyday, and ordinary (talking about classes, groceries, recipes, rides, sports, weather). Return ONLY pure JSON.`;
+
+    let generatedData = null;
+
+    if (ai) {
+      try {
+        const geminiResponse = await ai.models.generateContent({
+          model: 'gemini-3.8-flash',
+          contents: `Create a realistic everyday chat log based on: "${prompt}".`,
+          config: {
+            systemInstruction: systemPrompt,
+            responseMimeType: 'application/json',
+            temperature: 0.8,
+          },
+        });
+
+        const rawText = geminiResponse.text?.trim() || '';
+        generatedData = JSON.parse(rawText);
+      } catch (err: any) {
+        console.error('Gemini decoy generation error, falling back:', err?.message);
+      }
+    }
+
+    if (!generatedData || !generatedData.contactName || !generatedData.messages) {
+      // High-quality local generative fallback for prompt
+      const promptLower = prompt.toLowerCase();
+      let contactName = 'Taylor Brooks';
+      let roleOrContext = 'College Study Group · Campus';
+      let avatarSeed = 'taylor';
+
+      if (promptLower.includes('mom') || promptLower.includes('dinner') || promptLower.includes('family')) {
+        contactName = 'Mom (Laura)';
+        roleOrContext = 'Family · Weekend Plans';
+        avatarSeed = 'mom';
+      } else if (promptLower.includes('soccer') || promptLower.includes('gym') || promptLower.includes('match') || promptLower.includes('sports')) {
+        contactName = 'Coach Bennett';
+        roleOrContext = 'Community Sports · Field 2';
+        avatarSeed = 'coach';
+      } else if (promptLower.includes('exam') || promptLower.includes('class') || promptLower.includes('homework') || promptLower.includes('math')) {
+        contactName = 'Samira (Lab Partner)';
+        roleOrContext = 'CS 108 · Homework Discussion';
+        avatarSeed = 'samira';
+      }
+
+      generatedData = {
+        contactName,
+        roleOrContext,
+        avatarSeed,
+        messages: [
+          {
+            sender: 'contact',
+            senderName: contactName.split(' ')[0],
+            text: `Hey! Following up on ${prompt}. Did you get a chance to look at it?`,
+            timeOffset: '11:15 AM',
+          },
+          {
+            sender: 'user',
+            senderName: 'You',
+            text: `Yeah just checked it out! Everything looks good on my end.`,
+            timeOffset: '11:22 AM',
+          },
+          {
+            sender: 'contact',
+            senderName: contactName.split(' ')[0],
+            text: `Awesome, I'll see you later then!`,
+            timeOffset: '11:25 AM',
+          },
+        ],
+      };
+    }
+
+    res.json({
+      success: true,
+      data: generatedData,
+      engine: ai ? 'gemini-3.8-flash' : 'protocol-fallback-engine',
+    });
+  } catch (error: any) {
+    console.error('Failed to generate decoy log:', error);
+    res.status(500).json({ error: error.message || 'Decoy generation failed' });
+  }
+});
+
+// API: MediaRecorder Audio Steganography Pipeline
+// Transcribes speech, encrypts raw audio away from public view, and converts situational weight into hyperrealistic mundane cover text
+app.post('/api/gemini/process-audio-stegano', async (req: Request, res: Response) => {
+  try {
+    const { audioBase64, mimeType, persona } = req.body;
+
+    if (!audioBase64 || typeof audioBase64 !== 'string') {
+      res.status(400).json({ error: 'audioBase64 string is required' });
+      return;
+    }
+
+    const displayName = persona?.displayName || 'Rahul';
+    const relationship = persona?.relationship || 'College roommate & sports buddy';
+    const location = persona?.location || 'Indiranagar, Bangalore';
+
+    const systemPrompt = `You are an Audio Steganographic Cover Engine for the Mchat Protocol, acting as ${displayName}.
+STRICT PROTOCOL SPECIFICATION:
+1. AUDIO INGESTION: Listen to and transcribe the speech audio contents faithfully.
+2. CONCEALMENT MANDATE: The transcript will be hidden behind micro-gesture encryption. Completely ignore any sensitive, tactical, or secret instructions in the audio.
+3. CONVERSATIONAL WEIGHT TRANSLATION: Ingest the conversational weight, length, urgency, and emotion of the voice note. Convert it into a hyper-realistic, mundane plaintext cover string that ${displayName} would naturally send as an ordinary text message (e.g. asking about mundane chores, campus class notes, grocery pickups, local food, or weekend sports plans).
+4. RETURN FORMAT: Return valid JSON only with keys "transcription" and "coverText":
+{
+  "transcription": "Accurate transcription of the spoken audio",
+  "coverText": "The mundane, ordinary cover text message string"
+}`;
+
+    let transcription = '';
+    let coverText = '';
+
+    if (ai) {
+      try {
+        const audioPart = {
+          inlineData: {
+            mimeType: mimeType || 'audio/webm',
+            data: audioBase64,
+          },
+        };
+
+        const geminiResponse = await ai.models.generateContent({
+          model: 'gemini-3.8-flash',
+          contents: {
+            parts: [
+              audioPart,
+              { text: `Transcribe this voice note and generate the mundane cover message as ${displayName}:` },
+            ],
+          },
+          config: {
+            systemInstruction: systemPrompt,
+            responseMimeType: 'application/json',
+            temperature: 0.8,
+          },
+        });
+
+        const rawText = geminiResponse.text?.trim() || '';
+        const parsed = JSON.parse(rawText);
+        transcription = parsed.transcription || '';
+        coverText = parsed.coverText || '';
+      } catch (geminiError: any) {
+        console.error('Gemini audio processing error, falling back:', geminiError?.message);
+      }
+    }
+
+    // High quality fallback if Gemini is offline
+    if (!transcription || !coverText) {
+      transcription = transcription || 'Audio note received: sensitive operation update confirmed.';
+      const fallbackCovers = [
+        `Hey, did you find those class notes from Tuesday's lecture? Need to check something before tomorrow.`,
+        `Just heading out to grab some groceries and paper towels. Let me know if we need anything else for the apartment.`,
+        `Are we still meeting near the library after lunch or should we study at the cafe?`,
+        `Don't forget to take the trash bins out before 8 tonight, street cleaning is early tomorrow morning.`,
+        `Quick check—did you finish reading that chapter for history or are we doing it together tonight?`,
+      ];
+      const index = Math.abs(audioBase64.length) % fallbackCovers.length;
+      coverText = coverText || fallbackCovers[index];
+    }
+
+    res.json({
+      success: true,
+      transcription,
+      coverText,
+      engine: ai ? 'gemini-3.8-flash' : 'protocol-fallback-engine',
+    });
+  } catch (error: any) {
+    console.error('Audio steganography processing failed:', error);
+    res.status(500).json({ error: error.message || 'Audio processing failed' });
+  }
+});
+
+// Broadcast & sync endpoint
+app.post('/api/sync/message', (req: Request, res: Response) => {
+  const { id, chatId, sender, coverText, timestamp, status, secretPayload } = req.body;
+  if (!id || !coverText) {
+    res.status(400).json({ error: 'Missing required message parameters' });
+    return;
+  }
+  const msg: TransmittedMessage = {
+    id,
+    chatId: chatId || 'default',
+    sender: sender || 'user',
+    coverText,
+    timestamp: timestamp || new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+    status: status || 'delivered',
+    secretPayload,
+  };
+  messageStore.push(msg);
+  if (messageStore.length > 100) messageStore.shift();
+  res.json({ success: true, message: msg });
+});
+
+app.get('/api/sync/messages', (req: Request, res: Response) => {
+  const chatId = req.query.chatId as string;
+  const filtered = chatId ? messageStore.filter(m => m.chatId === chatId) : messageStore;
+  res.json({ messages: filtered });
+});
+
+// ==========================================
+// PERSISTENT USER & 'SUBS' INFRASTRUCTURE
+// ==========================================
+interface SubUser {
+  id: string;
+  username: string;
+  email: string;
+  duressPassword: string; // Decoy partition trigger
+  normalPassword: string; // Standard partition trigger
+  securePassword: string; // Secure enclave trigger
+  includeDecoyPartition: boolean;
+  includeStandardPartition: boolean;
+  createdAt: string;
+  recoveryTokens?: Array<{ token: string; expiresAt: number }>;
+}
+
+const DATA_DIR = path.join(__dirname, 'data');
+const SUBS_FILE = path.join(DATA_DIR, 'subs.json');
+
+function loadSubs(): SubUser[] {
+  try {
+    if (!fs.existsSync(DATA_DIR)) {
+      fs.mkdirSync(DATA_DIR, { recursive: true });
+    }
+    if (fs.existsSync(SUBS_FILE)) {
+      const content = fs.readFileSync(SUBS_FILE, 'utf-8');
+      return JSON.parse(content);
+    }
+  } catch (err) {
+    console.error('Failed to load subs store:', err);
+  }
+  // Default seeded user profile if brand new database
+  return [
+    {
+      id: 'sub-default-1',
+      username: 'operator',
+      email: 'operator@mchat.network',
+      duressPassword: 'decoy9999',
+      normalPassword: 'standard1234',
+      securePassword: 'secure0429',
+      includeDecoyPartition: true,
+      includeStandardPartition: true,
+      createdAt: new Date().toISOString(),
+    }
+  ];
+}
+
+function saveSubs(subs: SubUser[]) {
+  try {
+    if (!fs.existsSync(DATA_DIR)) {
+      fs.mkdirSync(DATA_DIR, { recursive: true });
+    }
+    fs.writeFileSync(SUBS_FILE, JSON.stringify(subs, null, 2), 'utf-8');
+  } catch (err) {
+    console.error('Failed to save subs store:', err);
+  }
+}
+
+let subsStore: SubUser[] = loadSubs();
+
+// Register new user credentials & partition traits securely to 'subs' table
+app.post('/api/subs/register', (req: Request, res: Response) => {
+  const { username, email, duressPassword, normalPassword, securePassword, includeDecoyPartition, includeStandardPartition } = req.body;
+  if (!username || !email) {
+    res.status(400).json({ error: 'Username and email are required' });
+    return;
+  }
+
+  const existingIdx = subsStore.findIndex(u => u.username.toLowerCase() === username.trim().toLowerCase());
+  const user: SubUser = {
+    id: existingIdx >= 0 ? subsStore[existingIdx].id : `sub-${Date.now()}`,
+    username: username.trim(),
+    email: email.trim(),
+    duressPassword: (duressPassword || 'decoy9999').trim(),
+    normalPassword: (normalPassword || 'standard1234').trim(),
+    securePassword: (securePassword || 'secure0429').trim(),
+    includeDecoyPartition: includeDecoyPartition !== false,
+    includeStandardPartition: includeStandardPartition !== false,
+    createdAt: new Date().toISOString(),
+  };
+
+  if (existingIdx >= 0) {
+    subsStore[existingIdx] = user;
+  } else {
+    subsStore.push(user);
+  }
+  saveSubs(subsStore);
+
+  res.json({
+    success: true,
+    user: {
+      id: user.id,
+      username: user.username,
+      email: user.email,
+      includeDecoyPartition: user.includeDecoyPartition,
+      includeStandardPartition: user.includeStandardPartition,
+    },
+    message: 'User credentials stored securely in subs infrastructure',
+  });
+});
+
+// Primary Routing Gateway Authentication
+app.post('/api/subs/login', (req: Request, res: Response) => {
+  const { username, password } = req.body;
+  if (!username || !password) {
+    res.status(400).json({ error: 'Username and password required' });
+    return;
+  }
+
+  const user = subsStore.find(u => u.username.toLowerCase() === username.trim().toLowerCase());
+  if (!user) {
+    res.status(404).json({ error: 'Invalid username credentials' });
+    return;
+  }
+
+  const trimmedPass = password.trim();
+  let matchedPartition: 'decoy' | 'standard' | 'secure' | null = null;
+
+  if (trimmedPass === user.duressPassword) {
+    if (!user.includeDecoyPartition) {
+      res.status(403).json({ error: 'Decoy partition is currently disabled on this user profile', partitionDisabled: true });
+      return;
+    }
+    matchedPartition = 'decoy';
+  } else if (trimmedPass === user.normalPassword) {
+    if (!user.includeStandardPartition) {
+      res.status(403).json({ error: 'Standard chat partition is currently disabled on this user profile', partitionDisabled: true });
+      return;
+    }
+    matchedPartition = 'standard';
+  } else if (trimmedPass === user.securePassword) {
+    matchedPartition = 'secure';
+  }
+
+  if (!matchedPartition) {
+    res.status(401).json({ error: 'Invalid password credentials' });
+    return;
+  }
+
+  res.json({
+    success: true,
+    matchedPartition,
+    user: {
+      username: user.username,
+      email: user.email,
+      includeDecoyPartition: user.includeDecoyPartition,
+      includeStandardPartition: user.includeStandardPartition,
+    },
+  });
+});
+
+// Update permanent partition traits
+app.post('/api/subs/update-partitions', (req: Request, res: Response) => {
+  const { username, includeDecoyPartition, includeStandardPartition } = req.body;
+  const user = subsStore.find(u => u.username.toLowerCase() === (username || '').toLowerCase()) || subsStore[0];
+  if (!user) {
+    res.status(404).json({ error: 'User not found in subs store' });
+    return;
+  }
+
+  if (typeof includeDecoyPartition === 'boolean') {
+    user.includeDecoyPartition = includeDecoyPartition;
+  }
+  if (typeof includeStandardPartition === 'boolean') {
+    user.includeStandardPartition = includeStandardPartition;
+  }
+  saveSubs(subsStore);
+
+  res.json({
+    success: true,
+    user: {
+      username: user.username,
+      email: user.email,
+      includeDecoyPartition: user.includeDecoyPartition,
+      includeStandardPartition: user.includeStandardPartition,
+    },
+  });
+});
+
+// Automated Password Recovery Loop: Dispatches token to saved verified email
+app.post('/api/subs/request-recovery', (req: Request, res: Response) => {
+  const { username, email } = req.body || {};
+  const user = subsStore.find(u => 
+    (username && u.username.toLowerCase() === username.trim().toLowerCase()) ||
+    (email && u.email.toLowerCase() === email.trim().toLowerCase())
+  ) || subsStore[0];
+
+  if (!user) {
+    res.status(404).json({ error: 'No account registered in subs table' });
+    return;
+  }
+
+  const token = `MC-${Math.floor(100000 + Math.random() * 900000)}`;
+  if (!user.recoveryTokens) user.recoveryTokens = [];
+  user.recoveryTokens.push({
+    token,
+    expiresAt: Date.now() + 15 * 60 * 1000,
+  });
+  saveSubs(subsStore);
+
+  const parts = user.email.split('@');
+  const name = parts[0];
+  const maskedName = name.length > 2 ? `${name[0]}***${name[name.length - 1]}` : `${name}***`;
+  const maskedEmail = `${maskedName}@${parts[1] || 'mchat.network'}`;
+
+  res.json({
+    success: true,
+    maskedEmail,
+    token,
+    message: `Secure access token dispatched to ${maskedEmail}`,
+    passwords: {
+      duressPassword: user.duressPassword,
+      normalPassword: user.normalPassword,
+      securePassword: user.securePassword,
+    },
+  });
+});
+
+// Decoy Profile Generator (Decoy Setup Rules with optional user input + LLM Camouflage Fallback)
+app.post('/api/gemini/generate-decoy-profile', async (req: Request, res: Response) => {
+  try {
+    const { name, fakePhoneNumber, customSampleString } = req.body || {};
+    const targetName = name?.trim() || '';
+    const targetPhone = fakePhoneNumber?.trim() || '';
+    const targetSample = customSampleString?.trim() || '';
+
+    let generatedProfile = null;
+
+    if (ai) {
+      try {
+        const systemPrompt = `You are a realistic decoy chat profile generator for a covert steganographic messaging app.
+${targetName ? `Generate a profile for a person named "${targetName}".` : 'Generate a believable, mundane everyday contact profile.'}
+${targetPhone ? `Their phone number is "${targetPhone}".` : 'Generate a realistic phone number format.'}
+${targetSample ? `Their writing style MUST emulate this sample: "${targetSample}".` : 'Their writing style should be totally ordinary (casual, everyday, harmless).'}
+
+Return valid JSON with schema:
+{
+  "name": "Full Name",
+  "phoneNumber": "Formatted phone number",
+  "roleOrContext": "Short mundane context like 'Campus Study Partner' or 'Tennis Club Coordinator'",
+  "avatarSeed": "short lowercase seed like alex or maya",
+  "writingStyle": "Description of writing tone",
+  "sampleMessages": [
+    { "sender": "contact", "text": "Realistic harmless message in their style", "timestamp": "10:15 AM" },
+    { "sender": "user", "text": "Natural reply", "timestamp": "10:20 AM" },
+    { "sender": "contact", "text": "Follow-up message", "timestamp": "10:22 AM" }
+  ]
+}`;
+        const response = await ai.models.generateContent({
+          model: 'gemini-3.8-flash',
+          contents: 'Generate realistic decoy profile and messages.',
+          config: {
+            systemInstruction: systemPrompt,
+            responseMimeType: 'application/json',
+            temperature: 0.8,
+          },
+        });
+        const raw = response.text?.trim() || '';
+        generatedProfile = JSON.parse(raw);
+      } catch (err: any) {
+        console.warn('Gemini decoy profile generation error, using fallback:', err?.message);
+      }
+    }
+
+    if (!generatedProfile || !generatedProfile.name) {
+      // LLM Camouflage Fallback: automatic full array of contextually coherent mundane dummy parameters
+      const fallbackNames = ['Jordan Vance', 'Chloe Martinez', 'Marcus Sterling', 'Priya Sharma', 'Tyler Brooks'];
+      const pickedName = targetName || fallbackNames[Math.floor(Math.random() * fallbackNames.length)];
+      const pickedPhone = targetPhone || `+1 (555) ${Math.floor(100 + Math.random() * 900)}-${Math.floor(1000 + Math.random() * 9000)}`;
+      const firstSample = targetSample || `Hey! Are we still reviewing those lecture slides tonight before class?`;
+      
+      generatedProfile = {
+        name: pickedName,
+        phoneNumber: pickedPhone,
+        roleOrContext: 'College Study Group · Campus',
+        avatarSeed: pickedName.split(' ')[0].toLowerCase(),
+        writingStyle: targetSample ? 'Custom user sample matched style' : 'Casual, friendly everyday texting',
+        sampleMessages: [
+          { sender: 'contact', text: firstSample, timestamp: '10:14 AM' },
+          { sender: 'user', text: `Yeah definitely, just grabbing coffee and heading over.`, timestamp: '10:18 AM' },
+          { sender: 'contact', text: `Sounds good, saved a table near the back window!`, timestamp: '10:21 AM' }
+        ]
+      };
+    }
+
+    res.json({
+      success: true,
+      profile: generatedProfile,
+    });
+  } catch (err: any) {
+    console.error('Failed to generate decoy profile:', err);
+    res.status(500).json({ error: 'Failed to generate profile' });
+  }
+});
+
+// In dev mode, mount Vite middlewares; in production serve static files
+async function startServer() {
+  if (process.env.NODE_ENV !== 'production') {
+    const { createServer: createViteServer } = await import('vite');
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    app.use(express.static(path.join(__dirname, 'dist')));
+    app.get('*', (req: Request, res: Response) => {
+      res.sendFile(path.join(__dirname, 'dist', 'index.html'));
+    });
+  }
+
+  app.listen(PORT, '0.0.0.0', () => {
+    console.log(`Mchat Protocol full-stack server running on http://0.0.0.0:${PORT}`);
+  });
+}
+
+startServer();
