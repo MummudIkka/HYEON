@@ -1,4 +1,5 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect } from 'react';
+import { OnboardingScreen } from './components/OnboardingScreen';
 import { LockScreen } from './components/LockScreen';
 import { Dashboard } from './components/Dashboard';
 import { ChatRoom } from './components/ChatRoom';
@@ -18,24 +19,41 @@ import {
   ChatThread, 
   PersonaConfig, 
   ProtocolSettings, 
-  SecretMessage 
+  SecretMessage,
+  UserProfile 
 } from './types';
 import { fetchConfigStatus } from './services/geminiService';
 import { enclaveMemoryManager } from './utils/enclaveMemoryManager';
-import { secure_enclave_text } from './constants/partitionDescriptions';
 import { ShieldCheck, Lock } from 'lucide-react';
 
 export default function App() {
-  // Triple-Layer PIN Gateway State Routing Profile ('locked' | 'decoy' | 'standard' | 'secure')
-  const [authProfile, setAuthProfile] = useState<AuthRoutingProfile>('locked');
+  // Check if onboarding is completed from persistent client storage
+  const [hasCompletedOnboarding, setHasCompletedOnboarding] = useState<boolean>(() => {
+    return localStorage.getItem('mchat_onboarding_completed') === 'true';
+  });
 
-  // Protocol Settings & User-Defined PIN Configurations
+  // Persistent User Profile & Partition Traits
+  const [userProfile, setUserProfile] = useState<UserProfile | null>(() => {
+    const cached = localStorage.getItem('mchat_user_profile');
+    if (cached) {
+      try { return JSON.parse(cached); } catch {}
+    }
+    return null;
+  });
+
+  // Gateway Routing Profile: Mandatory Onboarding Blocker if not completed
+  const [authProfile, setAuthProfile] = useState<AuthRoutingProfile>(() => {
+    const isDone = localStorage.getItem('mchat_onboarding_completed') === 'true';
+    return isDone ? 'locked' : 'onboarding';
+  });
+
+  // Protocol Settings
   const [settings, setSettings] = useState<ProtocolSettings>(DEFAULT_SETTINGS);
   const [persona, setPersona] = useState<PersonaConfig>(DEFAULT_PERSONA);
 
-  // Secure Enclave Operational Chat Tables (Strictly unmounted outside 'secure' profile)
+  // Secure Enclave Operational Chat Tables (Empty by default upon initialization)
   const [threads, setThreads] = useState<ChatThread[]>(INITIAL_CHAT_THREADS);
-  const [selectedChatId, setSelectedChatId] = useState<string>('rahul-main');
+  const [selectedChatId, setSelectedChatId] = useState<string>('');
   const [secretMessages, setSecretMessages] = useState<SecretMessage[]>(INITIAL_SECRET_MESSAGES);
 
   // Volatile Memory Scrub Audit Tracking
@@ -53,7 +71,7 @@ export default function App() {
   const [geminiConfigured, setGeminiConfigured] = useState(false);
   const [modelName, setModelName] = useState('gemini-3.8-flash');
 
-  // Fetch API status on initial mount
+  // Fetch API status on mount
   useEffect(() => {
     fetchConfigStatus().then(status => {
       setGeminiConfigured(status.geminiConfigured);
@@ -61,23 +79,9 @@ export default function App() {
     });
   }, []);
 
-  // Update target thread display name when persona display name changes
-  useEffect(() => {
-    setThreads(prev => prev.map(t => {
-      if (t.isSteganoTarget) {
-        return {
-          ...t,
-          contactName: persona.displayName,
-          roleOrBio: `${persona.relationship} · ${persona.location}`,
-        };
-      }
-      return t;
-    }));
-  }, [persona]);
-
   /**
-   * Complete memory wipe of true message variables from the temporary runtime cache (RAM)
-   * whenever exiting the Secure PIN view to prevent cross-contamination.
+   * Complete memory wipe of true message variables from temporary runtime cache (RAM)
+   * whenever exiting the Secure Enclave to prevent cross-contamination.
    */
   const executeStrictEnclaveWipe = () => {
     if (authProfile === 'secure') {
@@ -95,24 +99,92 @@ export default function App() {
    * Router Transition Handler
    * Enforces strict state separation and memory isolation between the three routing profiles.
    */
-  const handleAuthenticate = (targetProfile: Exclude<AuthRoutingProfile, 'locked'>) => {
-    // If coming from secure view, scrub RAM first
+  const handleAuthenticate = (targetProfile: Exclude<AuthRoutingProfile, 'locked' | 'onboarding'>) => {
     if (authProfile === 'secure') {
       executeStrictEnclaveWipe();
     }
-
-    // If entering secure enclave fresh, rehydrate initial active enclave instances
-    if (targetProfile === 'secure') {
-      setSecretMessages(INITIAL_SECRET_MESSAGES.map(m => ({ ...m })));
-    }
-
     setAuthProfile(targetProfile);
   };
 
   const handleLockApp = () => {
-    // Scrub memory upon lock
     executeStrictEnclaveWipe();
     setAuthProfile('locked');
+  };
+
+  // Onboarding Completion Handler
+  const handleOnboardingComplete = (createdUser: UserProfile) => {
+    setUserProfile(createdUser);
+    setHasCompletedOnboarding(true);
+    setAuthProfile('locked');
+  };
+
+  // Add Contact inside Secure Enclave
+  const handleAddEnclaveContact = (contactData: { name: string; behavioralInstructions: string; sampleStyle: string }) => {
+    const newPersona: PersonaConfig = {
+      displayName: contactData.name,
+      relationship: 'Active contact',
+      traits: contactData.behavioralInstructions,
+      location: 'Relay network',
+      writingStyle: contactData.sampleStyle,
+      backgroundDossier: contactData.behavioralInstructions,
+    };
+
+    const newThread: ChatThread = {
+      id: `sec-th-${Date.now()}`,
+      contactName: contactData.name,
+      avatarSeed: contactData.name.toLowerCase().replace(/[^a-z0-9]/g, '') || 'contact',
+      roleOrBio: contactData.behavioralInstructions,
+      lastMessage: 'Steganographic session initialized',
+      lastTimestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      unreadCount: 0,
+      isSteganoTarget: true,
+      decoyMessages: [],
+      category: 'direct',
+      persona: newPersona,
+    };
+
+    setThreads(prev => [newThread, ...prev]);
+    setSelectedChatId(newThread.id);
+  };
+
+  // Update Permanent Partition Traits in settings
+  const handleUpdatePartitions = async (includeDecoy: boolean, includeStandard: boolean) => {
+    if (!userProfile) return;
+    const updated = {
+      ...userProfile,
+      includeDecoyPartition: includeDecoy,
+      includeStandardPartition: includeStandard,
+    };
+    setUserProfile(updated);
+    localStorage.setItem('mchat_user_profile', JSON.stringify(updated));
+
+    try {
+      await fetch('/api/subs/update-partitions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          username: userProfile.username,
+          includeDecoyPartition: includeDecoy,
+          includeStandardPartition: includeStandard,
+        }),
+      });
+    } catch (e) {
+      console.warn('Failed to sync partition update to server:', e);
+    }
+  };
+
+  // Message Reactions Toggle (Visible in both masked and secret states)
+  const handleToggleReaction = (messageId: string, emoji: string) => {
+    setSecretMessages(prev => prev.map(m => {
+      if (m.id === messageId) {
+        const existing = m.reactions || [];
+        const next = existing.includes(emoji)
+          ? existing.filter(e => e !== emoji)
+          : [...existing, emoji];
+        return { ...m, reactions: next };
+      }
+      return m;
+    }));
   };
 
   // Secure Message Handler (Real Messaging Board in Enclave)
@@ -152,25 +224,37 @@ export default function App() {
     }));
   };
 
-  const selectedThread = threads.find(t => t.id === selectedChatId) || threads[0];
+  const selectedThread = threads.find(t => t.id === selectedChatId) || (threads.length > 0 ? threads[0] : null);
 
   // ==========================================
-  // VIEW LAYER 1: GATEWAY LOCKSCREEN
+  // VIEW LAYER 1: PRE-APP ONBOARDING SCREEN
+  // Mandatory gateway blocker before loading the primary application routing gate.
+  // Never displays email collection interface again once completed.
+  // ==========================================
+  if (authProfile === 'onboarding') {
+    return (
+      <OnboardingScreen onComplete={handleOnboardingComplete} />
+    );
+  }
+
+  // ==========================================
+  // VIEW LAYER 2: PRIMARY ROUTING GATEWAY (LOGIN & RECOVERY)
+  // Strictly a direct Login Interface collecting only Username and Password,
+  // branching cleanly into Decoy, Standard, or Secure Enclave.
   // ==========================================
   if (authProfile === 'locked') {
     return (
       <LockScreen
         onAuthenticate={handleAuthenticate}
-        pins={settings.pins}
+        userProfile={userProfile}
+        onUpdateUserProfile={setUserProfile}
         lastPurgeInfo={lastPurgeInfo}
       />
     );
   }
 
   // ==========================================
-  // VIEW LAYER 2: DECOY PIN ROUTING
-  // Instantly unmounts operational chat tables and loads interactive decoy interface layout
-  // with automated log of realistic, mundane mock chat rows generated from user prompts.
+  // VIEW LAYER 3: DECOY CHAT PARTITION
   // ==========================================
   if (authProfile === 'decoy') {
     return (
@@ -179,9 +263,7 @@ export default function App() {
   }
 
   // ==========================================
-  // VIEW LAYER 3: STANDARD PIN ROUTING
-  // Traditional messaging display panel containing regular chats and school group text streams.
-  // Zero context-masking, zero steganographic filters, and zero hidden UI layers.
+  // VIEW LAYER 4: STANDARD CHAT PARTITION
   // ==========================================
   if (authProfile === 'standard') {
     return (
@@ -190,15 +272,14 @@ export default function App() {
   }
 
   // ==========================================
-  // VIEW LAYER 4: SECURE PIN ROUTING (SECURE ENCLAVE)
-  // Grants access to the secure messaging enclave database instance with active steganography
-  // and ephemeral micro-gesture state hooks (Long Press / Double-Tap).
+  // VIEW LAYER 5: SECURE CHAT ENCLAVE
+  // Real-time steganographic protocol engine running automatically as default background engine
   // ==========================================
   return (
     <div className="h-screen w-screen flex flex-col bg-[#06080d] overflow-hidden text-slate-100 font-sans selection:bg-cyan-500/20 selection:text-cyan-200">
       {/* Main Split Layout */}
       <div className="flex-1 flex overflow-hidden">
-        {/* Left Sidebar: Operational Common Dashboard & Thread List */}
+        {/* Left Sidebar: Operational Enclave Dashboard */}
         <div className={`w-full md:w-[380px] lg:w-[420px] shrink-0 h-full border-r border-[#151924] flex flex-col ${
           selectedChatId ? 'hidden md:flex' : 'flex'
         }`}>
@@ -206,41 +287,51 @@ export default function App() {
             threads={threads}
             selectedChatId={selectedChatId}
             onSelectChat={(thread) => setSelectedChatId(thread.id)}
+            onAddContact={handleAddEnclaveContact}
             onOpenPersonaConfig={() => setIsPersonaModalOpen(true)}
             onOpenNetworkInspector={() => setIsNetworkModalOpen(true)}
             onOpenApiKeyGuide={() => setIsApiKeyModalOpen(true)}
             onLockApp={handleLockApp}
             persona={persona}
             geminiConfigured={geminiConfigured}
+            userProfile={userProfile}
+            onUpdatePartitions={handleUpdatePartitions}
           />
         </div>
 
-        {/* Right Main Pane: Active Chat Room with Real Messaging Board & Micro-Gestures */}
+        {/* Right Main Pane: Active Chat Room */}
         <div className={`flex-1 h-full flex flex-col ${
           !selectedChatId ? 'hidden md:flex' : 'flex'
         }`}>
           {selectedThread ? (
             <ChatRoom
               thread={selectedThread}
-              persona={persona}
+              persona={selectedThread.persona || persona}
               settings={settings}
               secretMessages={secretMessages.filter(m => m.chatId === selectedThread.id)}
               onBackToDashboard={() => setSelectedChatId('')}
               onSendSecretMessage={handleSendSecretMessage}
               onSendDecoyMessage={handleSendDecoyMessage}
+              onToggleReaction={handleToggleReaction}
               onOpenPersonaConfig={() => setIsPersonaModalOpen(true)}
               onOpenNetworkInspector={() => setIsNetworkModalOpen(true)}
               onOpenApiKeyGuide={() => setIsApiKeyModalOpen(true)}
             />
           ) : (
-            <div className="flex-1 flex flex-col items-center justify-center p-6 text-center text-zinc-500">
-              <p className="text-sm">Select an active conversation to inspect the steganographic stream.</p>
+            <div className="flex-1 flex flex-col items-center justify-center p-8 text-center text-zinc-500 space-y-3">
+              <div className="w-12 h-12 rounded-2xl bg-[#0f121a] border border-[#1d2232] flex items-center justify-center text-cyan-400/80">
+                <ShieldCheck className="w-6 h-6" />
+              </div>
+              <p className="text-sm text-zinc-300 font-medium">No Conversation Selected</p>
+              <p className="text-xs text-zinc-500 max-w-xs">
+                Select an existing conversation from the left panel or click "+ Add Contact" to begin a steganographic message stream.
+              </p>
             </div>
           )}
         </div>
       </div>
 
-      {/* Persona Guidelines & TTL Setup Modal */}
+      {/* Persona Guidelines & Micro-Gesture Settings Modal */}
       <PersonaConfigModal
         isOpen={isPersonaModalOpen}
         onClose={() => setIsPersonaModalOpen(false)}

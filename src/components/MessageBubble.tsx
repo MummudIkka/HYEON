@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Timer, EyeOff, CheckCheck, Play, Pause, Volume2 } from 'lucide-react';
+import { Timer, EyeOff, CheckCheck, Play, Pause, Volume2, Smile, Heart, ThumbsUp } from 'lucide-react';
 import { SecretMessage } from '../types';
 
 interface MessageBubbleProps {
@@ -10,6 +10,7 @@ interface MessageBubbleProps {
   longPressDurationMs?: number; // 1500ms
   contactName?: string;
   onPanicSnap?: () => void;
+  onToggleReaction?: (messageId: string, emoji: string) => void;
 }
 
 export const MessageBubble: React.FC<MessageBubbleProps> = ({
@@ -19,11 +20,14 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
   microGestureType = 'long-press',
   longPressDurationMs = 1500,
   contactName = 'Contact',
+  onPanicSnap,
+  onToggleReaction,
 }) => {
   const [isRevealed, setIsRevealed] = useState(false);
   const [remainingTtl, setRemainingTtl] = useState(ttlSeconds);
   const [chargeProgress, setChargeProgress] = useState(0); // 0 to 100%
   const [isCharging, setIsCharging] = useState(false);
+  const [showReactionPicker, setShowReactionPicker] = useState(false);
 
   // Audio Playback State for linked audio buffer
   const [isPlayingAudio, setIsPlayingAudio] = useState(false);
@@ -36,7 +40,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
   const startTimeRef = useRef<number>(0);
 
   const isUser = message.sender === 'user';
-  // If isMasked is explicitly false, this message was routed unmasked (Hide Message toggle was OFF)
+  // If isMasked is explicitly false, this message was routed unmasked
   const isUnmasked = message.isMasked === false;
 
   // Strict Ephemeral TTL Countdown loop
@@ -90,7 +94,6 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
       setIsCharging(true);
       startTimeRef.current = Date.now();
 
-      // Smooth progress update
       chargeIntervalRef.current = setInterval(() => {
         const elapsed = Date.now() - startTimeRef.current;
         const progress = Math.min(100, (elapsed / longPressDurationMs) * 100);
@@ -98,7 +101,6 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
       }, 30);
 
       pressTimerRef.current = setTimeout(() => {
-        // Hold reached 1.5 seconds!
         if (chargeIntervalRef.current) clearInterval(chargeIntervalRef.current);
         setIsCharging(false);
         setChargeProgress(100);
@@ -125,7 +127,6 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
       const now = Date.now();
       const DOUBLE_TAP_DELAY = 320;
       if (now - lastTapRef.current < DOUBLE_TAP_DELAY) {
-        // Double tap confirmed
         setIsRevealed(true);
         if ('vibrate' in navigator) {
           try { navigator.vibrate(40); } catch {}
@@ -164,8 +165,10 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
     }
   };
 
+  const commonReactions = ['❤️', '👍', '🔥', '👏', '🤫'];
+
   return (
-    <div className={`flex flex-col ${isUser ? 'items-end' : 'items-start'} my-2 group select-none`}>
+    <div className={`flex flex-col ${isUser ? 'items-end' : 'items-start'} my-2.5 group select-none relative`}>
       {/* Sender Label & Timestamp */}
       <div className="flex items-center gap-1.5 px-1 mb-1 text-[11px] font-mono text-zinc-500">
         <span>{isUser ? 'You' : contactName}</span>
@@ -223,9 +226,9 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
           </div>
         )}
 
-        {/* Message Content with Clean Crossfade */}
+        {/* Message Content Area */}
         <div className="relative">
-          {/* Case 1: Unmasked Standard Message (Hide Message toggle was OFF) */}
+          {/* Case 1: Unmasked Standard Message */}
           {isUnmasked ? (
             <div>
               <p className="text-sm leading-relaxed text-slate-100 font-normal">
@@ -236,9 +239,8 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
               </div>
             </div>
           ) : isRevealed ? (
-            /* Case 2: Revealed True Payload View (Text + Audio if present) */
+            /* Case 2: Revealed True Payload View (Secret Payload) */
             <div className="space-y-2">
-              {/* Secret Audio Player if linked underneath */}
               {message.audioPayload?.audioUrl && (
                 <div className="p-2.5 rounded-xl bg-rose-950/40 border border-rose-800/50 flex items-center gap-3">
                   <button
@@ -261,7 +263,6 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
                       <span>{message.audioPayload.durationSeconds || 3}s</span>
                     </div>
 
-                    {/* Animated Waveform Bars */}
                     <div className="flex items-center gap-1 mt-1.5 h-3">
                       {[40, 75, 30, 90, 60, 45, 80, 100, 35, 70, 50, 85, 40].map((height, i) => (
                         <div
@@ -284,24 +285,108 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
                 </div>
               )}
 
-              {/* Secret Text Payload / Transcription */}
               <p className="text-sm tracking-tight text-rose-100 leading-relaxed selection:bg-rose-500/30">
                 {message.truePayload}
               </p>
             </div>
           ) : (
-            /* Case 3: Ordinary Cover Text View */
+            /* Case 3: Ordinary Masked Cover Text View */
             <div>
               <p className="text-sm leading-relaxed text-slate-100 font-normal">
                 {message.coverText}
               </p>
 
-              {/* Delivery receipt */}
               <div className="flex items-center justify-end gap-1.5 mt-1.5 pt-1 text-[10px] text-zinc-500">
                 <CheckCheck className="w-3 h-3 text-cyan-400" />
               </div>
             </div>
           )}
+        </div>
+
+        {/* Message Reaction Feature: Visible at all times in BOTH masked and secret states */}
+        <div className="mt-2 pt-1 border-t border-white/5 flex items-center justify-between gap-1">
+          {/* Reaction Pills displayed on the bubble */}
+          <div className="flex items-center gap-1 flex-wrap">
+            {message.reactions && message.reactions.length > 0 ? (
+              message.reactions.map((emoji, idx) => (
+                <button
+                  key={idx}
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onToggleReaction?.(message.id, emoji);
+                  }}
+                  className="px-2 py-0.5 rounded-full bg-[#182030]/90 hover:bg-[#202b40] border border-[#2b374e] text-xs flex items-center gap-1 shadow-sm transition-transform active:scale-95"
+                  title="Toggle reaction"
+                >
+                  <span>{emoji}</span>
+                </button>
+              ))
+            ) : null}
+
+            {/* Quick React Action button */}
+            <div className="relative inline-block">
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setShowReactionPicker(!showReactionPicker);
+                }}
+                className="p-1 rounded-full text-zinc-500 hover:text-zinc-200 hover:bg-white/10 transition-colors opacity-70 hover:opacity-100"
+                title="Add reaction"
+              >
+                <Smile className="w-3.5 h-3.5" />
+              </button>
+
+              {/* Reaction Picker Popover */}
+              {showReactionPicker && (
+                <div 
+                  className={`absolute bottom-full mb-1 ${isUser ? 'right-0' : 'left-0'} bg-[#121622] border border-[#232b3d] rounded-full p-1 shadow-xl flex items-center gap-1 z-30 animate-fade-in`}
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  {commonReactions.map((emoji) => (
+                    <button
+                      key={emoji}
+                      type="button"
+                      onClick={() => {
+                        onToggleReaction?.(message.id, emoji);
+                        setShowReactionPicker(false);
+                      }}
+                      className="w-7 h-7 rounded-full hover:bg-white/10 flex items-center justify-center text-sm transition-transform hover:scale-125"
+                    >
+                      {emoji}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Quick thumbs up / heart shortcuts */}
+          <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onToggleReaction?.(message.id, '❤️');
+              }}
+              className="p-1 text-zinc-500 hover:text-rose-400 transition-colors"
+              title="React ❤️"
+            >
+              <Heart className="w-3 h-3" />
+            </button>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onToggleReaction?.(message.id, '👍');
+              }}
+              className="p-1 text-zinc-500 hover:text-cyan-400 transition-colors"
+              title="React 👍"
+            >
+              <ThumbsUp className="w-3 h-3" />
+            </button>
+          </div>
         </div>
       </div>
     </div>

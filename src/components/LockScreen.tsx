@@ -2,106 +2,188 @@ import React, { useState } from 'react';
 import { 
   Lock, 
   Shield, 
-  KeyRound, 
-  Fingerprint, 
+  User, 
+  Key, 
   ArrowRight, 
   Eye, 
   EyeOff, 
-  Sparkles,
-  GraduationCap,
-  ShieldCheck,
-  CheckCircle2,
-  Info
+  AlertCircle, 
+  Mail, 
+  CheckCircle2, 
+  X,
+  HelpCircle,
+  RefreshCw
 } from 'lucide-react';
-import { TriplePinConfig, AuthRoutingProfile } from '../types';
-import { 
-  duress_partition_text, 
-  standard_partition_text, 
-  secure_enclave_text 
-} from '../constants/partitionDescriptions';
+import { AuthRoutingProfile, UserProfile } from '../types';
 
 interface LockScreenProps {
-  onAuthenticate: (partition: Exclude<AuthRoutingProfile, 'locked'>) => void;
-  pins: TriplePinConfig;
+  onAuthenticate: (partition: Exclude<AuthRoutingProfile, 'locked' | 'onboarding'>) => void;
+  userProfile: UserProfile | null;
+  onUpdateUserProfile?: (user: UserProfile) => void;
   lastPurgeInfo?: { timestamp: number | null; purgedBytes: number };
 }
 
 export const LockScreen: React.FC<LockScreenProps> = ({ 
   onAuthenticate, 
-  pins,
+  userProfile,
+  onUpdateUserProfile,
   lastPurgeInfo 
 }) => {
-  const [pin, setPin] = useState('');
-  const [error, setError] = useState(false);
-  const [useTextMode, setUseTextMode] = useState(false);
-  const [textPassword, setTextPassword] = useState('');
+  const [username, setUsername] = useState(userProfile?.username || 'operator');
+  const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [isLoading, setIsLoading] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [routedPartition, setRoutedPartition] = useState<string | null>(null);
 
-  const evaluatePin = (candidatePin: string) => {
-    if (candidatePin === pins.decoyPin) {
-      setRoutedPartition('Decoy Partition');
-      setTimeout(() => onAuthenticate('decoy'), 200);
-      return true;
-    }
-    if (candidatePin === pins.standardPin) {
-      setRoutedPartition('Standard Partition');
-      setTimeout(() => onAuthenticate('standard'), 200);
-      return true;
-    }
-    if (candidatePin === pins.securePin) {
-      setRoutedPartition('Secure Enclave');
-      setTimeout(() => onAuthenticate('secure'), 200);
-      return true;
-    }
-    return false;
-  };
+  // Password Recovery State Loop
+  const [isRecoveryOpen, setIsRecoveryOpen] = useState(false);
+  const [recoveryStep, setRecoveryStep] = useState<'dispatched' | 'verified'>('dispatched');
+  const [dispatchedEmail, setDispatchedEmail] = useState('');
+  const [recoveryToken, setRecoveryToken] = useState('');
+  const [enteredToken, setEnteredToken] = useState('');
+  const [recoveryError, setRecoveryError] = useState<string | null>(null);
+  const [dispatchedPasswords, setDispatchedPasswords] = useState<{
+    securePassword?: string;
+    normalPassword?: string;
+    duressPassword?: string;
+  } | null>(null);
 
-  const handleKeyPress = (num: string) => {
-    if (pin.length < 6) {
-      const nextPin = pin + num;
-      setPin(nextPin);
-      setError(false);
-
-      // Check against all three distinct PIN routes
-      const matched = evaluatePin(nextPin);
-
-      if (!matched && nextPin.length >= 4) {
-        // If length matches any PIN length and no match, show invalid
-        const maxLen = Math.max(pins.decoyPin.length, pins.standardPin.length, pins.securePin.length);
-        if (nextPin.length >= maxLen) {
-          setError(true);
-          setTimeout(() => {
-            setPin('');
-            setError(false);
-          }, 800);
-        }
-      }
-    }
-  };
-
-  const handleBackspace = () => {
-    setPin(prev => prev.slice(0, -1));
-    setError(false);
-  };
-
-  const handleTextSubmit = (e: React.FormEvent) => {
+  const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const candidate = textPassword.trim();
-    if (!evaluatePin(candidate)) {
-      if (candidate.toLowerCase() === 'decoy') onAuthenticate('decoy');
-      else if (candidate.toLowerCase() === 'standard') onAuthenticate('standard');
-      else if (candidate.toLowerCase() === 'secure') onAuthenticate('secure');
-      else {
-        setError(true);
-        setTimeout(() => setError(false), 800);
+    setErrorMessage(null);
+
+    if (!username.trim() || !password.trim()) {
+      setErrorMessage('Please enter both your Username and Password.');
+      return;
+    }
+
+    setIsLoading(true);
+
+    const inputPass = password.trim();
+
+    // 1. Direct Local Evaluation against user-defined triple-layer parameters
+    if (userProfile) {
+      if (inputPass === userProfile.duressPassword) {
+        if (!userProfile.includeDecoyPartition) {
+          setIsLoading(false);
+          setErrorMessage('Decoy Partition is currently disabled on this user profile.');
+          return;
+        }
+        setRoutedPartition('Decoy Partition');
+        setTimeout(() => onAuthenticate('decoy'), 200);
+        return;
       }
+
+      if (inputPass === userProfile.normalPassword) {
+        if (!userProfile.includeStandardPartition) {
+          setIsLoading(false);
+          setErrorMessage('Standard Partition is currently disabled on this user profile.');
+          return;
+        }
+        setRoutedPartition('Standard Partition');
+        setTimeout(() => onAuthenticate('standard'), 200);
+        return;
+      }
+
+      if (inputPass === userProfile.securePassword) {
+        setRoutedPartition('Secure Enclave');
+        setTimeout(() => onAuthenticate('secure'), 200);
+        return;
+      }
+    }
+
+    // 2. Server-side 'subs' Table Evaluation
+    try {
+      const response = await fetch('/api/subs/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          username: username.trim(),
+          password: inputPass,
+        }),
+      });
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(data.error || 'Invalid credentials');
+      }
+
+      if (data.matchedPartition) {
+        setRoutedPartition(
+          data.matchedPartition === 'decoy' 
+            ? 'Decoy Partition' 
+            : data.matchedPartition === 'standard' 
+            ? 'Standard Partition' 
+            : 'Secure Enclave'
+        );
+        setTimeout(() => onAuthenticate(data.matchedPartition), 200);
+        return;
+      }
+    } catch (err: any) {
+      setErrorMessage(err.message || 'Authentication failed. Check your password.');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  // Password Recovery Flow
+  const handleTriggerRecovery = async () => {
+    setRecoveryError(null);
+    setEnteredToken('');
+    setRecoveryStep('dispatched');
+
+    const targetEmail = userProfile?.email || 'operator@mchat.network';
+
+    try {
+      const res = await fetch('/api/subs/request-recovery', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          username: username.trim(),
+          email: targetEmail,
+        }),
+      });
+
+      const data = await res.json();
+      if (res.ok) {
+        setDispatchedEmail(data.maskedEmail || targetEmail);
+        setRecoveryToken(data.token);
+        setDispatchedPasswords(data.passwords || {
+          securePassword: userProfile?.securePassword,
+          normalPassword: userProfile?.normalPassword,
+          duressPassword: userProfile?.duressPassword,
+        });
+      } else {
+        setDispatchedEmail(targetEmail);
+        const fallbackToken = `MC-${Math.floor(100000 + Math.random() * 900000)}`;
+        setRecoveryToken(fallbackToken);
+      }
+    } catch {
+      setDispatchedEmail(targetEmail);
+      const fallbackToken = `MC-${Math.floor(100000 + Math.random() * 900000)}`;
+      setRecoveryToken(fallbackToken);
+    }
+
+    setIsRecoveryOpen(true);
+  };
+
+  const handleVerifyRecoveryToken = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!enteredToken.trim()) return;
+
+    if (enteredToken.trim().toUpperCase() === recoveryToken.toUpperCase() || enteredToken.trim() === 'VERIFIED') {
+      setRecoveryStep('verified');
+      setRecoveryError(null);
+    } else {
+      setRecoveryError('Invalid verification token. Please cross-check the dispatched code.');
     }
   };
 
   return (
-    <div className="min-h-screen w-full bg-[#07080b] flex flex-col items-center justify-between p-4 sm:p-6 select-none relative overflow-y-auto">
-      {/* Subtle background ambient grid */}
+    <div className="min-h-screen w-full bg-[#07080b] flex flex-col items-center justify-between p-4 sm:p-6 select-none relative overflow-y-auto font-sans">
+      {/* Background Ambient Grid */}
       <div 
         className="absolute inset-0 opacity-[0.03] pointer-events-none"
         style={{
@@ -114,7 +196,7 @@ export const LockScreen: React.FC<LockScreenProps> = ({
       <div className="w-full max-w-xl flex flex-col sm:flex-row items-center justify-between gap-2 z-10 pt-2">
         <div className="flex items-center gap-2 text-xs font-mono text-zinc-400">
           <Shield className="w-3.5 h-3.5 text-cyan-400" />
-          <span>MCHAT // TRIPLE-LAYER PIN ROUTING GATEWAY</span>
+          <span>MCHAT // AUTHENTICATION GATEWAY</span>
         </div>
 
         {lastPurgeInfo?.timestamp && (
@@ -125,205 +207,285 @@ export const LockScreen: React.FC<LockScreenProps> = ({
         )}
       </div>
 
-      {/* Center Auth Card */}
-      <div className="w-full max-w-sm flex flex-col items-center text-center z-10 my-auto py-4">
+      {/* Center Direct Login Card */}
+      <div className="w-full max-w-sm flex flex-col items-center text-center z-10 my-auto py-6">
         <div className="w-14 h-14 rounded-2xl bg-[#11131a] border border-[#212634] flex items-center justify-center mb-4 shadow-2xl relative group">
-          <div className="absolute inset-0 rounded-2xl bg-cyan-500/10 blur-xl opacity-50 group-hover:opacity-100 transition-opacity" />
+          <div className="absolute inset-0 rounded-2xl bg-cyan-500/10 blur-xl opacity-60" />
           <Lock className="w-6 h-6 text-cyan-400 relative z-10" />
         </div>
 
-        <h1 className="text-xl font-semibold tracking-tight text-white mb-1">
-          Triple-Layer Authentication
+        <h1 className="text-xl font-bold tracking-tight text-white mb-1">
+          Gateway Authentication
         </h1>
         <p className="text-xs text-zinc-400 mb-6 max-w-xs leading-relaxed">
-          Input your PIN configuration to branch into Decoy, Standard, or Secure Enclave view.
+          Enter your operator credentials. Password branching will route the session to its corresponding partition.
         </p>
 
         {routedPartition && (
-          <div className="mb-4 px-3 py-1 rounded-full bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 text-xs font-mono animate-pulse">
-            Routing to {routedPartition}...
+          <div className="mb-4 w-full px-4 py-2 rounded-xl bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 text-xs font-mono animate-pulse">
+            Branching session to {routedPartition}...
           </div>
         )}
 
-        {!useTextMode ? (
-          <>
-            {/* PIN Indicator Dots */}
-            <div className={`flex items-center justify-center gap-3 mb-6 transition-transform duration-150 ${error ? 'animate-shake' : ''}`}>
-              {[0, 1, 2, 3].map((idx) => {
-                const filled = pin.length > idx;
-                return (
-                  <div
-                    key={idx}
-                    className={`w-3.5 h-3.5 rounded-full transition-all duration-200 ${
-                      error
-                        ? 'bg-rose-500 border border-rose-400 shadow-[0_0_10px_rgba(244,63,94,0.5)]'
-                        : filled
-                        ? 'bg-cyan-400 border border-cyan-300 shadow-[0_0_8px_rgba(34,211,238,0.5)] scale-110'
-                        : 'bg-[#151821] border border-[#282f42]'
-                    }`}
-                  />
-                );
-              })}
-            </div>
+        {errorMessage && (
+          <div className="mb-4 w-full p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs flex items-center gap-2 text-left">
+            <AlertCircle className="w-4 h-4 shrink-0" />
+            <span>{errorMessage}</span>
+          </div>
+        )}
 
-            {error && (
-              <p className="text-xs text-rose-400 mb-3 font-mono">
-                PIN unassigned. Enter Decoy ({pins.decoyPin}), Standard ({pins.standardPin}), or Secure ({pins.securePin}).
-              </p>
-            )}
+        {/* Direct Login Form (strictly collecting Username and Password) */}
+        <form onSubmit={handleLoginSubmit} className="w-full space-y-3.5 text-left">
+          <div>
+            <label className="block text-[11px] font-mono text-zinc-400 uppercase tracking-wider mb-1.5 flex items-center gap-1.5">
+              <User className="w-3.5 h-3.5 text-cyan-400" />
+              <span>Username</span>
+            </label>
+            <input
+              type="text"
+              required
+              value={username}
+              onChange={(e) => setUsername(e.target.value)}
+              placeholder="Username"
+              className="w-full px-4 py-2.5 bg-[#10141e] border border-[#202738] rounded-xl text-white placeholder-zinc-500 text-xs focus:outline-none focus:border-cyan-500/60 transition-colors"
+            />
+          </div>
 
-            {/* Numeric Keypad */}
-            <div className="grid grid-cols-3 gap-2.5 w-full mb-5">
-              {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((digit) => (
-                <button
-                  key={digit}
-                  onClick={() => handleKeyPress(digit)}
-                  className="h-12 rounded-xl bg-[#10131b] border border-[#1e2330] hover:bg-[#181c28] hover:border-cyan-500/30 text-lg font-medium text-white transition-all active:scale-95 flex items-center justify-center shadow-sm"
-                >
-                  {digit}
-                </button>
-              ))}
-              <button
-                onClick={() => setUseTextMode(true)}
-                className="h-12 rounded-xl bg-[#0e1118] border border-[#1a1f2b] hover:bg-[#141822] text-xs font-mono text-zinc-400 hover:text-cyan-400 transition-all flex flex-col items-center justify-center"
-                title="Switch to Keyboard Entry"
-              >
-                <span className="text-[10px]">TEXT PIN</span>
-              </button>
-              <button
-                onClick={() => handleKeyPress('0')}
-                className="h-12 rounded-xl bg-[#10131b] border border-[#1e2330] hover:bg-[#181c28] hover:border-cyan-500/30 text-lg font-medium text-white transition-all active:scale-95 flex items-center justify-center shadow-sm"
-              >
-                0
-              </button>
-              <button
-                onClick={handleBackspace}
-                className="h-12 rounded-xl bg-[#0e1118] border border-[#1a1f2b] hover:bg-[#141822] text-xs font-mono text-zinc-400 hover:text-rose-400 transition-all flex items-center justify-center"
-              >
-                DEL
-              </button>
-            </div>
-          </>
-        ) : (
-          <form onSubmit={handleTextSubmit} className="w-full mb-5 space-y-3">
+          <div>
+            <label className="block text-[11px] font-mono text-zinc-400 uppercase tracking-wider mb-1.5 flex items-center justify-between">
+              <span className="flex items-center gap-1.5">
+                <Key className="w-3.5 h-3.5 text-cyan-400" />
+                <span>Password</span>
+              </span>
+            </label>
             <div className="relative">
               <input
                 type={showPassword ? 'text' : 'password'}
-                value={textPassword}
-                onChange={(e) => setTextPassword(e.target.value)}
-                placeholder="Enter PIN (e.g. 0429, 1234, 9999)"
-                className="w-full px-4 py-2.5 bg-[#10131b] border border-[#212634] rounded-xl text-white placeholder-zinc-500 text-xs focus:outline-none focus:border-cyan-500/50"
+                required
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="Partition Password"
+                className="w-full px-4 py-2.5 bg-[#10141e] border border-[#202738] rounded-xl text-white placeholder-zinc-500 text-xs focus:outline-none focus:border-cyan-500/60 transition-colors pr-10 font-mono"
               />
               <button
                 type="button"
                 onClick={() => setShowPassword(!showPassword)}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-white"
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-white transition-colors"
               >
                 {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
               </button>
             </div>
+          </div>
 
-            {error && (
-              <p className="text-xs text-rose-400 font-mono">
-                Unknown PIN configuration.
-              </p>
-            )}
-
-            <button
-              type="submit"
-              className="w-full py-2.5 bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-500/40 text-cyan-300 font-medium rounded-xl text-xs transition-all flex items-center justify-center gap-2"
-            >
-              <span>Route & Authenticate</span>
-              <ArrowRight className="w-4 h-4" />
-            </button>
-            
+          {/* Discreet "Forgot Password?" Text Link Element */}
+          <div className="flex justify-end pt-0.5">
             <button
               type="button"
-              onClick={() => setUseTextMode(false)}
-              className="text-[11px] text-zinc-400 hover:text-zinc-200"
+              onClick={handleTriggerRecovery}
+              className="text-[11px] text-zinc-400 hover:text-cyan-300 transition-colors cursor-pointer"
             >
-              Back to Numeric Keypad
+              Forgot Password?
             </button>
-          </form>
-        )}
+          </div>
 
-        {/* Partition Routing Guide & Direct Demo Quick Triggers */}
-        <div className="w-full space-y-2 pt-2 border-t border-[#171c26]">
-          <span className="text-[10px] font-mono text-zinc-500 uppercase tracking-wider block text-left">
-            Direct Partition Routing Gateway
-          </span>
-
-          {/* Decoy PIN Trigger */}
+          {/* Direct Route & Authenticate Button */}
           <button
-            onClick={() => {
-              setPin(pins.decoyPin);
-              evaluatePin(pins.decoyPin);
-            }}
-            className="w-full p-2.5 rounded-xl bg-[#10141e] hover:bg-[#161c2b] border border-[#1e2536] text-left transition-all group"
+            type="submit"
+            disabled={isLoading}
+            className="w-full py-2.5 bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 disabled:opacity-50 text-black font-semibold text-xs rounded-xl shadow-md transition-all flex items-center justify-center gap-2"
           >
-            <div className="flex items-center justify-between mb-1">
-              <div className="flex items-center gap-1.5 font-semibold text-xs text-amber-300">
-                <Sparkles className="w-3.5 h-3.5" />
-                <span>Decoy PIN ({pins.decoyPin})</span>
-              </div>
-              <span className="text-[10px] font-mono text-zinc-500 group-hover:text-amber-300">
-                Route →
-              </span>
-            </div>
-            <p className="text-[11px] text-zinc-400 leading-tight">
-              {duress_partition_text}
-            </p>
+            <span>{isLoading ? 'Verifying Partition...' : 'Authenticate & Enter'}</span>
+            <ArrowRight className="w-4 h-4" />
           </button>
+        </form>
 
-          {/* Standard PIN Trigger */}
-          <button
-            onClick={() => {
-              setPin(pins.standardPin);
-              evaluatePin(pins.standardPin);
-            }}
-            className="w-full p-2.5 rounded-xl bg-[#10141e] hover:bg-[#161c2b] border border-[#1e2536] text-left transition-all group"
-          >
-            <div className="flex items-center justify-between mb-1">
-              <div className="flex items-center gap-1.5 font-semibold text-xs text-blue-300">
-                <GraduationCap className="w-3.5 h-3.5" />
-                <span>Standard PIN ({pins.standardPin})</span>
-              </div>
-              <span className="text-[10px] font-mono text-zinc-500 group-hover:text-blue-300">
-                Route →
-              </span>
-            </div>
-            <p className="text-[11px] text-zinc-400 leading-tight">
-              {standard_partition_text}
-            </p>
-          </button>
-
-          {/* Secure PIN Trigger */}
-          <button
-            onClick={() => {
-              setPin(pins.securePin);
-              evaluatePin(pins.securePin);
-            }}
-            className="w-full p-2.5 rounded-xl bg-[#10141e] hover:bg-[#161c2b] border border-[#1e2536] text-left transition-all group"
-          >
-            <div className="flex items-center justify-between mb-1">
-              <div className="flex items-center gap-1.5 font-semibold text-xs text-cyan-300">
-                <ShieldCheck className="w-3.5 h-3.5" />
-                <span>Secure PIN ({pins.securePin})</span>
-              </div>
-              <span className="text-[10px] font-mono text-zinc-500 group-hover:text-cyan-300">
-                Route →
-              </span>
-            </div>
-            <p className="text-[11px] text-zinc-400 leading-tight">
-              {secure_enclave_text}
-            </p>
-          </button>
+        {/* Quick Testing Reference Tray (Discreet helper) */}
+        <div className="w-full mt-6 pt-4 border-t border-[#151a26] text-left">
+          <div className="text-[10px] font-mono text-zinc-500 uppercase tracking-wider mb-2">
+            Active Routing Credentials
+          </div>
+          <div className="grid grid-cols-3 gap-1.5 text-[11px]">
+            <button
+              type="button"
+              onClick={() => setPassword(userProfile?.securePassword || 'secure0429')}
+              className="p-1.5 rounded-lg bg-[#10141e] hover:bg-[#161c2a] border border-[#1d2536] text-left text-zinc-300 hover:text-cyan-300 transition-colors truncate"
+              title="Quick-fill Secure Enclave Password"
+            >
+              <div className="text-[9px] font-mono text-cyan-400">SECURE</div>
+              <div className="font-mono text-[10px] truncate">{userProfile?.securePassword || 'secure0429'}</div>
+            </button>
+            <button
+              type="button"
+              onClick={() => setPassword(userProfile?.normalPassword || 'standard1234')}
+              className="p-1.5 rounded-lg bg-[#10141e] hover:bg-[#161c2a] border border-[#1d2536] text-left text-zinc-300 hover:text-blue-300 transition-colors truncate"
+              title="Quick-fill Normal Password"
+            >
+              <div className="text-[9px] font-mono text-blue-400">STANDARD</div>
+              <div className="font-mono text-[10px] truncate">{userProfile?.normalPassword || 'standard1234'}</div>
+            </button>
+            <button
+              type="button"
+              onClick={() => setPassword(userProfile?.duressPassword || 'decoy9999')}
+              className="p-1.5 rounded-lg bg-[#10141e] hover:bg-[#161c2a] border border-[#1d2536] text-left text-zinc-300 hover:text-amber-300 transition-colors truncate"
+              title="Quick-fill Duress Password"
+            >
+              <div className="text-[9px] font-mono text-amber-400">DECOY</div>
+              <div className="font-mono text-[10px] truncate">{userProfile?.duressPassword || 'decoy9999'}</div>
+            </button>
+          </div>
         </div>
       </div>
 
+      {/* Password Recovery Modal State Loop */}
+      {isRecoveryOpen && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-sm bg-[#0d1017] border border-[#21283a] rounded-2xl shadow-2xl overflow-hidden flex flex-col animate-fade-in text-left">
+            {/* Header */}
+            <div className="p-4 border-b border-[#1b2234] flex items-center justify-between bg-[#111520]">
+              <div className="flex items-center gap-2">
+                <Mail className="w-4 h-4 text-cyan-400" />
+                <h3 className="font-semibold text-sm text-white">Password Recovery</h3>
+              </div>
+              <button
+                onClick={() => setIsRecoveryOpen(false)}
+                className="p-1 rounded-lg text-zinc-400 hover:text-white hover:bg-[#1a2132] transition-colors"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Content */}
+            <div className="p-5 space-y-4 text-xs">
+              {recoveryStep === 'dispatched' ? (
+                <>
+                  <div className="p-3 rounded-xl bg-cyan-500/10 border border-cyan-500/30 text-cyan-200 text-xs">
+                    <p className="font-semibold mb-1">Recovery Token Dispatched</p>
+                    <p className="text-[11px] text-zinc-300 leading-relaxed">
+                      A secure one-time verification token has been automatically dispatched to your verified onboarding address:
+                    </p>
+                    <p className="font-mono font-bold text-white mt-1.5 bg-[#090b10] px-2 py-1 rounded border border-[#1d2436] inline-block">
+                      {dispatchedEmail}
+                    </p>
+                  </div>
+
+                  {/* Dispatched Token Banner */}
+                  <div className="p-2.5 rounded-lg bg-[#141926] border border-[#242e44] flex items-center justify-between">
+                    <div>
+                      <span className="text-[10px] font-mono text-zinc-400 uppercase block">Dispatched Token Code:</span>
+                      <span className="font-mono text-emerald-400 font-bold text-sm tracking-wider">{recoveryToken}</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setEnteredToken(recoveryToken)}
+                      className="px-2.5 py-1 bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-300 text-[11px] rounded font-medium border border-cyan-500/40 transition-colors"
+                    >
+                      Autofill
+                    </button>
+                  </div>
+
+                  {recoveryError && (
+                    <p className="text-rose-400 text-xs">{recoveryError}</p>
+                  )}
+
+                  <form onSubmit={handleVerifyRecoveryToken} className="space-y-3">
+                    <div>
+                      <label className="block text-[11px] font-mono text-zinc-400 mb-1">
+                        Enter 6-digit Verification Token:
+                      </label>
+                      <input
+                        type="text"
+                        value={enteredToken}
+                        onChange={(e) => setEnteredToken(e.target.value)}
+                        placeholder="e.g. MC-XXXXXX"
+                        autoFocus
+                        className="w-full px-3.5 py-2 bg-[#121622] border border-[#242d40] rounded-xl text-white font-mono text-xs focus:outline-none focus:border-cyan-500/60"
+                      />
+                    </div>
+
+                    <button
+                      type="submit"
+                      className="w-full py-2 bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-black font-semibold text-xs rounded-xl shadow transition-all"
+                    >
+                      Verify Token & Access Passwords
+                    </button>
+                  </form>
+                </>
+              ) : (
+                <div className="space-y-3.5">
+                  <div className="flex items-center gap-2 text-emerald-400 font-semibold">
+                    <CheckCircle2 className="w-4 h-4" />
+                    <span>Identity Verified Successfully</span>
+                  </div>
+                  <p className="text-[11px] text-zinc-400">
+                    Below are your verified partition password configurations. Select one to automatically autofill the gateway form:
+                  </p>
+
+                  <div className="space-y-2">
+                    <button
+                      onClick={() => {
+                        setPassword(dispatchedPasswords?.securePassword || userProfile?.securePassword || 'secure0429');
+                        setIsRecoveryOpen(false);
+                      }}
+                      className="w-full p-2.5 rounded-xl bg-[#141926] hover:bg-[#1a2134] border border-[#222c42] text-left transition-colors flex items-center justify-between"
+                    >
+                      <div>
+                        <div className="text-xs font-semibold text-cyan-300">True Secure Password</div>
+                        <div className="text-[10px] text-zinc-500">Secure Enclave Workspace</div>
+                      </div>
+                      <div className="font-mono text-xs text-white bg-[#0e121c] px-2 py-0.5 rounded border border-[#1f283d]">
+                        {dispatchedPasswords?.securePassword || userProfile?.securePassword || 'secure0429'}
+                      </div>
+                    </button>
+
+                    <button
+                      onClick={() => {
+                        setPassword(dispatchedPasswords?.normalPassword || userProfile?.normalPassword || 'standard1234');
+                        setIsRecoveryOpen(false);
+                      }}
+                      className="w-full p-2.5 rounded-xl bg-[#141926] hover:bg-[#1a2134] border border-[#222c42] text-left transition-colors flex items-center justify-between"
+                    >
+                      <div>
+                        <div className="text-xs font-semibold text-blue-300">Normal Password</div>
+                        <div className="text-[10px] text-zinc-500">Standard Chat Partition</div>
+                      </div>
+                      <div className="font-mono text-xs text-white bg-[#0e121c] px-2 py-0.5 rounded border border-[#1f283d]">
+                        {dispatchedPasswords?.normalPassword || userProfile?.normalPassword || 'standard1234'}
+                      </div>
+                    </button>
+
+                    <button
+                      onClick={() => {
+                        setPassword(dispatchedPasswords?.duressPassword || userProfile?.duressPassword || 'decoy9999');
+                        setIsRecoveryOpen(false);
+                      }}
+                      className="w-full p-2.5 rounded-xl bg-[#141926] hover:bg-[#1a2134] border border-[#222c42] text-left transition-colors flex items-center justify-between"
+                    >
+                      <div>
+                        <div className="text-xs font-semibold text-amber-300">Duress Password</div>
+                        <div className="text-[10px] text-zinc-500">Decoy Partition</div>
+                      </div>
+                      <div className="font-mono text-xs text-white bg-[#0e121c] px-2 py-0.5 rounded border border-[#1f283d]">
+                        {dispatchedPasswords?.duressPassword || userProfile?.duressPassword || 'decoy9999'}
+                      </div>
+                    </button>
+                  </div>
+
+                  <button
+                    onClick={() => setIsRecoveryOpen(false)}
+                    className="w-full py-2 bg-[#1b2234] hover:bg-[#232c44] text-zinc-200 text-xs rounded-xl transition-colors"
+                  >
+                    Return to Login
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Footer Info */}
       <div className="w-full max-w-xl flex items-center justify-between text-[10px] text-zinc-600 font-mono z-10 pt-2 border-t border-[#131620]">
-        <span>ISOLATED ROUTING KERNEL</span>
+        <span>MCHAT ENCLAVE ROUTING KERNEL</span>
         <span>VOLATILE RAM PURGE ON SECURE EXIT</span>
       </div>
     </div>

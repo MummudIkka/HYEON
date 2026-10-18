@@ -8,12 +8,14 @@ import {
   MessageSquare, 
   ArrowLeft,
   CheckCheck,
-  Paperclip,
-  Smile
+  Plus,
+  X,
+  Smile,
+  Heart,
+  ThumbsUp
 } from 'lucide-react';
 import { StandardChatThread, StandardMessage } from '../types';
 import { INITIAL_STANDARD_THREADS } from '../data/mockData';
-import { standard_partition_text } from '../constants/partitionDescriptions';
 
 interface StandardMessagingViewProps {
   onLockApp: () => void;
@@ -21,12 +23,20 @@ interface StandardMessagingViewProps {
 
 export const StandardMessagingView: React.FC<StandardMessagingViewProps> = ({ onLockApp }) => {
   const [threads, setThreads] = useState<StandardChatThread[]>(INITIAL_STANDARD_THREADS);
-  const [selectedThreadId, setSelectedThreadId] = useState<string>(INITIAL_STANDARD_THREADS[0].id);
+  const [selectedThreadId, setSelectedThreadId] = useState<string | null>(
+    INITIAL_STANDARD_THREADS.length > 0 ? INITIAL_STANDARD_THREADS[0].id : null
+  );
   const [inputText, setInputText] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<'all' | 'school-group' | 'friends'>('all');
 
-  const selectedThread = threads.find(t => t.id === selectedThreadId) || threads[0];
+  // Add Contact Modal State
+  const [isAddOpen, setIsAddOpen] = useState(false);
+  const [newTitle, setNewTitle] = useState('');
+  const [newCategory, setNewCategory] = useState<'school-group' | 'friends' | 'study'>('school-group');
+  const [firstMessage, setFirstMessage] = useState('');
+
+  const selectedThread = threads.find(t => t.id === selectedThreadId) || null;
 
   const handleSendMessage = (e: React.FormEvent) => {
     e.preventDefault();
@@ -56,6 +66,38 @@ export const StandardMessagingView: React.FC<StandardMessagingViewProps> = ({ on
     setInputText('');
   };
 
+  const handleCreateThreadSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newTitle.trim()) return;
+
+    const now = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const newThread: StandardChatThread = {
+      id: `std-th-${Date.now()}`,
+      title: newTitle.trim(),
+      category: newCategory,
+      participantsCount: newCategory === 'school-group' ? 5 : 2,
+      lastMessage: firstMessage.trim() || 'Conversation started',
+      lastTimestamp: now,
+      unreadCount: 0,
+      messages: firstMessage.trim() ? [
+        {
+          id: `std-msg-${Date.now()}`,
+          sender: 'user',
+          senderName: 'You',
+          text: firstMessage.trim(),
+          timestamp: now,
+          isUser: true,
+        }
+      ] : [],
+    };
+
+    setThreads(prev => [newThread, ...prev]);
+    setSelectedThreadId(newThread.id);
+    setNewTitle('');
+    setFirstMessage('');
+    setIsAddOpen(false);
+  };
+
   const filteredThreads = threads.filter(t => {
     const matchSearch = t.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
                         t.lastMessage.toLowerCase().includes(searchQuery.toLowerCase());
@@ -74,17 +116,31 @@ export const StandardMessagingView: React.FC<StandardMessagingViewProps> = ({ on
           {/* Header & Search */}
           <div className="p-3.5 border-b border-[#161c28] space-y-2.5 bg-[#0d1017]">
             <div className="flex items-center justify-between">
-              <h2 className="text-sm font-semibold text-white flex items-center gap-2">
+              <div className="flex items-center gap-2">
                 <GraduationCap className="w-4 h-4 text-blue-400" />
-                <span>Conversations</span>
-              </h2>
-              <button
-                onClick={onLockApp}
-                className="p-1.5 rounded-lg bg-[#161d2b] hover:bg-rose-500/20 text-zinc-400 hover:text-rose-300 transition-colors"
-                title="Lock"
-              >
-                <Lock className="w-4 h-4" />
-              </button>
+                <span className="font-semibold text-sm text-white">Standard Chats</span>
+                <span className="text-[10px] font-mono text-blue-400 bg-blue-500/10 px-1.5 py-0.5 rounded border border-blue-500/20">
+                  PLAIN
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                {/* Prominent Header Action Button */}
+                <button
+                  onClick={() => setIsAddOpen(true)}
+                  className="flex items-center gap-1 px-2 py-1 rounded-lg bg-blue-500/15 hover:bg-blue-500/25 border border-blue-500/40 text-blue-300 text-xs font-medium transition-colors"
+                  title="Add Contact / Start New Thread"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Add</span>
+                </button>
+                <button
+                  onClick={onLockApp}
+                  className="p-1.5 rounded-lg bg-[#161d2b] hover:bg-rose-500/20 text-zinc-400 hover:text-rose-300 transition-colors"
+                  title="Lock Session"
+                >
+                  <Lock className="w-4 h-4" />
+                </button>
+              </div>
             </div>
 
             {/* Category Filter */}
@@ -111,176 +167,264 @@ export const StandardMessagingView: React.FC<StandardMessagingViewProps> = ({ on
                   categoryFilter === 'friends' ? 'bg-[#1c2436] text-white' : 'text-zinc-400 hover:text-zinc-200'
                 }`}
               >
-                Direct
+                Friends
               </button>
             </div>
 
             {/* Search Input */}
             <div className="relative">
-              <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2" />
+              <Search className="w-4 h-4 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search school group streams or chats..."
-                className="w-full pl-9 pr-3 py-1.5 bg-[#121622] border border-[#1f2638] rounded-lg text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-blue-500/50"
+                placeholder="Search standard chats..."
+                className="w-full bg-[#111520] border border-[#1d2436] rounded-xl pl-9 pr-3 py-1.5 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-blue-500/50"
               />
             </div>
           </div>
 
-          {/* Traditional Thread List */}
-          <div className="flex-1 overflow-y-auto divide-y divide-[#121622]">
-            {filteredThreads.map((thread) => {
-              const isSelected = selectedThreadId === thread.id;
-              const isSchoolGroup = thread.category === 'school-group';
-
-              return (
-                <div
-                  key={thread.id}
-                  onClick={() => setSelectedThreadId(thread.id)}
-                  className={`p-3.5 cursor-pointer transition-colors flex items-center gap-3 ${
-                    isSelected ? 'bg-[#151c2a]' : 'hover:bg-[#0f131c]'
-                  }`}
-                >
-                  <div className={`w-10 h-10 rounded-full flex items-center justify-center font-bold text-xs shrink-0 ${
-                    isSchoolGroup
-                      ? 'bg-blue-950/70 border border-blue-800/50 text-blue-300'
-                      : 'bg-[#1b2234] border border-[#29344e] text-zinc-300'
-                  }`}>
-                    {isSchoolGroup ? <Users className="w-4 h-4" /> : thread.title.charAt(0)}
-                  </div>
-
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center justify-between mb-1">
-                      <span className="font-semibold text-xs text-white truncate">
-                        {thread.title}
-                      </span>
-                      <span className="text-[10px] font-mono text-zinc-500 shrink-0">
-                        {thread.lastTimestamp}
-                      </span>
-                    </div>
-
-                    <div className="flex items-center justify-between gap-2">
-                      <p className="text-xs text-zinc-400 truncate">
-                        {thread.lastMessage}
-                      </p>
-                      {thread.unreadCount > 0 && (
-                        <span className="shrink-0 px-1.5 py-0.2 rounded-full bg-blue-500 text-white text-[10px] font-bold">
-                          {thread.unreadCount}
-                        </span>
-                      )}
-                    </div>
-                  </div>
+          {/* Thread List or Initial Empty State */}
+          <div className="flex-1 overflow-y-auto divide-y divide-[#131722] relative">
+            {filteredThreads.length === 0 ? (
+              <div className="flex flex-col items-center justify-center p-8 text-center my-auto space-y-3">
+                <div className="w-10 h-10 rounded-xl bg-[#121622] border border-[#1f2638] flex items-center justify-center text-blue-400 shadow">
+                  <GraduationCap className="w-5 h-5" />
                 </div>
-              );
-            })}
+                <div className="space-y-1 max-w-xs">
+                  <h4 className="font-semibold text-xs text-white">Standard Partition Initialized</h4>
+                  <p className="text-[11px] text-zinc-400 leading-relaxed">
+                    Initial chamber state is empty. Start a new school group or direct chat thread.
+                  </p>
+                </div>
+                <button
+                  onClick={() => setIsAddOpen(true)}
+                  className="px-3.5 py-1.5 bg-blue-600 hover:bg-blue-500 text-white font-medium text-xs rounded-xl shadow transition-colors flex items-center gap-1.5"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Start New Thread</span>
+                </button>
+              </div>
+            ) : (
+              filteredThreads.map((thread) => {
+                const isSelected = selectedThreadId === thread.id;
+                return (
+                  <div
+                    key={thread.id}
+                    onClick={() => setSelectedThreadId(thread.id)}
+                    className={`p-3.5 cursor-pointer transition-colors flex items-start gap-3 ${
+                      isSelected ? 'bg-[#151c2b] border-l-2 border-blue-400' : 'hover:bg-[#10141e]'
+                    }`}
+                  >
+                    <div className="w-9 h-9 rounded-full bg-[#1b2234] border border-[#26314a] flex items-center justify-center font-bold text-xs text-blue-300 shrink-0">
+                      {thread.title.charAt(0)}
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center justify-between mb-1">
+                        <span className="font-semibold text-xs text-white truncate">{thread.title}</span>
+                        <span className="text-[10px] font-mono text-zinc-500 shrink-0">{thread.lastTimestamp}</span>
+                      </div>
+                      <p className="text-xs text-zinc-400 truncate">{thread.lastMessage}</p>
+                    </div>
+                  </div>
+                );
+              })
+            )}
+
+            {/* Floating Action Button */}
+            <div className="absolute bottom-4 right-4 z-10">
+              <button
+                onClick={() => setIsAddOpen(true)}
+                className="w-10 h-10 rounded-full bg-blue-600 hover:bg-blue-500 text-white flex items-center justify-center shadow-xl transition-transform hover:scale-110 active:scale-95"
+                title="Add Contact / Start New Thread"
+              >
+                <Plus className="w-5 h-5 stroke-[2.5]" />
+              </button>
+            </div>
           </div>
         </div>
 
-        {/* Right Main Panel: Traditional Message List (Zero Context-Masking, Zero Hidden Layers) */}
+        {/* Right Pane: Standard Message Stream */}
         <div className={`flex-1 flex flex-col bg-[#07090e] ${
           !selectedThreadId ? 'hidden md:flex' : 'flex'
         }`}>
           {selectedThread ? (
             <>
-              {/* Header */}
-              <div className="h-16 border-b border-[#161c28] px-4 flex items-center justify-between bg-[#0a0d14] shrink-0">
+              {/* Top Bar */}
+              <div className="h-14 border-b border-[#161c28] px-4 flex items-center justify-between bg-[#0b0e15] shrink-0">
                 <div className="flex items-center gap-3">
                   <button
-                    onClick={() => setSelectedThreadId('')}
-                    className="md:hidden p-1.5 rounded-lg hover:bg-[#151926] text-zinc-400 hover:text-white"
+                    onClick={() => setSelectedThreadId(null)}
+                    className="md:hidden p-1.5 rounded-lg text-zinc-400 hover:text-white"
                   >
-                    <ArrowLeft className="w-4 h-4" />
+                    <ArrowLeft className="w-5 h-5" />
                   </button>
-
-                  <div className="w-9 h-9 rounded-full bg-blue-950/60 border border-blue-800/40 flex items-center justify-center font-bold text-xs text-blue-300">
-                    {selectedThread.category === 'school-group' ? <Users className="w-4 h-4" /> : selectedThread.title.charAt(0)}
+                  <div className="w-8 h-8 rounded-full bg-[#182030] border border-[#253046] flex items-center justify-center font-bold text-xs text-blue-300">
+                    {selectedThread.title.charAt(0)}
                   </div>
-
                   <div>
-                    <h3 className="font-semibold text-xs text-white truncate max-w-sm">
-                      {selectedThread.title}
-                    </h3>
+                    <h3 className="font-semibold text-xs text-white">{selectedThread.title}</h3>
                     <p className="text-[10px] text-zinc-400">
-                      {selectedThread.category === 'school-group'
-                        ? `${selectedThread.participantsCount || 6} participants · School Group Stream`
-                        : 'Active · Regular Chat'}
+                      {selectedThread.category === 'school-group' ? `${selectedThread.participantsCount || 4} members` : 'Direct thread'}
                     </p>
                   </div>
                 </div>
-
-                <div className="text-[11px] font-mono text-zinc-400 bg-[#121622] px-2.5 py-1 rounded border border-[#21293a]">
-                  TRADITIONAL MESSAGING · OVER-THE-SHOULDER VISIBLE
-                </div>
               </div>
 
-              {/* Message List (Zero Steganography, Zero Micro-Gestures, Plain Text Only) */}
+              {/* Message List */}
               <div className="flex-1 overflow-y-auto p-4 space-y-3">
-                <div className="flex justify-center my-2">
-                  <div className="px-3 py-1 rounded-full bg-[#10141e] border border-[#1b2232] text-[10px] font-mono text-zinc-400">
-                    STANDARD STREAM // NO CONTEXT-MASKING // NO HIDDEN LAYERS
+                {selectedThread.messages.length === 0 ? (
+                  <div className="text-center text-zinc-500 text-xs py-8">
+                    No messages yet in this standard thread. Say hello!
                   </div>
-                </div>
-
-                {selectedThread.messages.map((m) => (
-                  <div
-                    key={m.id}
-                    className={`flex flex-col ${m.isUser ? 'items-end' : 'items-start'} my-2`}
-                  >
-                    <div className="flex items-center gap-1.5 px-1 mb-1 text-[10px] font-mono text-zinc-500">
-                      <span>{m.senderName}</span>
-                      <span>·</span>
-                      <span>{m.timestamp}</span>
-                    </div>
-
+                ) : (
+                  selectedThread.messages.map((msg) => (
                     <div
-                      className={`max-w-[85%] sm:max-w-[70%] rounded-2xl p-3.5 text-xs leading-relaxed ${
-                        m.isUser
-                          ? 'bg-blue-600/25 border border-blue-500/30 text-white'
-                          : 'bg-[#121622] border border-[#202738] text-slate-200'
-                      }`}
+                      key={msg.id}
+                      className={`flex flex-col ${msg.isUser ? 'items-end' : 'items-start'} my-1.5`}
                     >
-                      <p>{m.text}</p>
-                    </div>
-
-                    {m.isUser && (
-                      <div className="flex items-center gap-1 px-1 mt-0.5 text-[10px] text-zinc-500">
-                        <span>Delivered</span>
-                        <CheckCheck className="w-3 h-3 text-blue-400" />
+                      <div className="flex items-center gap-1 text-[10px] font-mono text-zinc-500 mb-0.5 px-1">
+                        <span>{msg.senderName}</span>
+                        <span>·</span>
+                        <span>{msg.timestamp}</span>
                       </div>
-                    )}
-                  </div>
-                ))}
+                      <div
+                        className={`max-w-[80%] rounded-2xl px-3.5 py-2.5 text-xs ${
+                          msg.isUser
+                            ? 'bg-blue-600/90 text-white rounded-br-sm'
+                            : 'bg-[#141926] border border-[#222a3d] text-zinc-200 rounded-bl-sm'
+                        }`}
+                      >
+                        <p className="leading-relaxed">{msg.text}</p>
+                      </div>
+                    </div>
+                  ))
+                )}
               </div>
 
-              {/* Regular Messaging Input Bar */}
-              <div className="border-t border-[#161c28] p-3.5 bg-[#0a0d14] shrink-0">
+              {/* Composer Input Box */}
+              <div className="p-3 border-t border-[#161c28] bg-[#0a0c12]">
                 <form onSubmit={handleSendMessage} className="flex items-center gap-2">
                   <input
                     type="text"
                     value={inputText}
                     onChange={(e) => setInputText(e.target.value)}
-                    placeholder={`Message ${selectedThread.title}...`}
-                    className="flex-1 bg-[#121622] border border-[#1f2638] rounded-xl px-4 py-2.5 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-blue-500"
+                    placeholder="Type standard message..."
+                    className="flex-1 bg-[#121622] border border-[#212a3d] rounded-xl px-4 py-2.5 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-blue-500/60"
                   />
                   <button
                     type="submit"
                     disabled={!inputText.trim()}
-                    className="px-4 py-2.5 bg-blue-600 hover:bg-blue-500 disabled:opacity-40 text-white text-xs font-medium rounded-xl transition-colors flex items-center gap-1.5"
+                    className="px-4 py-2.5 bg-blue-600 hover:bg-blue-500 disabled:opacity-40 text-white font-medium text-xs rounded-xl transition-colors flex items-center gap-1"
                   >
-                    <span>Send</span>
                     <Send className="w-3.5 h-3.5" />
                   </button>
                 </form>
               </div>
             </>
           ) : (
-            <div className="flex-1 flex flex-col items-center justify-center p-6 text-zinc-500 text-xs">
-              Select a chat thread or school group to view messages.
+            <div className="flex-1 flex flex-col items-center justify-center p-6 text-center text-zinc-500">
+              <MessageSquare className="w-8 h-8 text-zinc-600 mb-2" />
+              <p className="text-xs">Select a conversation or create a new thread.</p>
             </div>
           )}
         </div>
       </div>
+
+      {/* Add Contact / New Thread Modal */}
+      {isAddOpen && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-sm bg-[#0d1017] border border-[#21283a] rounded-2xl shadow-2xl overflow-hidden flex flex-col animate-fade-in text-left">
+            <div className="p-4 border-b border-[#1b2234] flex items-center justify-between bg-[#111520]">
+              <div className="flex items-center gap-2">
+                <Plus className="w-4 h-4 text-blue-400" />
+                <h3 className="font-semibold text-sm text-white">New Standard Thread</h3>
+              </div>
+              <button
+                onClick={() => setIsAddOpen(false)}
+                className="p-1 rounded-lg text-zinc-400 hover:text-white hover:bg-[#1a2132] transition-colors"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleCreateThreadSubmit} className="p-5 space-y-3.5 text-xs">
+              <div>
+                <label className="block text-[11px] font-mono text-zinc-300 uppercase mb-1">
+                  Thread / Group Name
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={newTitle}
+                  onChange={(e) => setNewTitle(e.target.value)}
+                  placeholder="e.g. Calculus Study Group or Dave"
+                  className="w-full px-3.5 py-2 bg-[#121622] border border-[#222a3d] rounded-xl text-white text-xs placeholder-zinc-500 focus:outline-none focus:border-blue-500/60"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-mono text-zinc-300 uppercase mb-1">
+                  Category
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setNewCategory('school-group')}
+                    className={`p-2 rounded-xl border text-center transition-colors ${
+                      newCategory === 'school-group'
+                        ? 'bg-blue-500/20 text-blue-300 border-blue-500/40'
+                        : 'bg-[#121622] text-zinc-400 border-[#222a3d]'
+                    }`}
+                  >
+                    School Group
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setNewCategory('friends')}
+                    className={`p-2 rounded-xl border text-center transition-colors ${
+                      newCategory === 'friends'
+                        ? 'bg-blue-500/20 text-blue-300 border-blue-500/40'
+                        : 'bg-[#121622] text-zinc-400 border-[#222a3d]'
+                    }`}
+                  >
+                    Friends
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-mono text-zinc-300 uppercase mb-1">
+                  Initial Message (Optional)
+                </label>
+                <input
+                  type="text"
+                  value={firstMessage}
+                  onChange={(e) => setFirstMessage(e.target.value)}
+                  placeholder="e.g. Hey everyone, problem set is due Friday."
+                  className="w-full px-3.5 py-2 bg-[#121622] border border-[#222a3d] rounded-xl text-white text-xs placeholder-zinc-500 focus:outline-none focus:border-blue-500/60"
+                />
+              </div>
+
+              <div className="pt-2 flex items-center justify-end gap-2 border-t border-[#1b2234]">
+                <button
+                  type="button"
+                  onClick={() => setIsAddOpen(false)}
+                  className="px-3.5 py-2 bg-[#141926] hover:bg-[#1a2132] text-zinc-400 hover:text-white rounded-xl transition-colors"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white font-semibold rounded-xl shadow transition-colors"
+                >
+                  Create Thread
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

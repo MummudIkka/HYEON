@@ -34,6 +34,7 @@ interface ChatRoomProps {
   onBackToDashboard: () => void;
   onSendSecretMessage: (newMsg: SecretMessage) => void;
   onSendDecoyMessage: (text: string) => void;
+  onToggleReaction?: (messageId: string, emoji: string) => void;
   onOpenPersonaConfig: () => void;
   onOpenNetworkInspector: () => void;
   onOpenApiKeyGuide: () => void;
@@ -47,6 +48,7 @@ export const ChatRoom: React.FC<ChatRoomProps> = ({
   onBackToDashboard,
   onSendSecretMessage,
   onSendDecoyMessage,
+  onToggleReaction,
 }) => {
   // Secondary Key State (Unlocks the Real Messaging Board)
   const [isUnlocked, setIsUnlocked] = useState(false);
@@ -121,7 +123,7 @@ export const ChatRoom: React.FC<ChatRoomProps> = ({
     setSecondaryKeyInput('');
   };
 
-  // Handle Sending Message in Enclave View
+  // Handle Sending Message in Enclave View: Steganographic Masking Engine is mandatory default background engine
   const handleSendSecretMessage = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!secretInputText.trim() || isGeneratingCover) return;
@@ -129,45 +131,30 @@ export const ChatRoom: React.FC<ChatRoomProps> = ({
     const payload = secretInputText.trim();
     setSecretInputText('');
 
-    if (hideMessage) {
-      // Toggle switched ON: enable real-time steganographic protocol engine to intercept inputs and query LLM translation layer
-      setIsGeneratingCover(true);
-      try {
-        const result = await generateSteganoCover(payload, persona);
+    // LLM translation runs automatically as the mandatory, default background engine inside Secure Enclave
+    setIsGeneratingCover(true);
+    try {
+      const activePersona = thread.persona || persona;
+      const result = await generateSteganoCover(payload, activePersona);
 
-        const newMsg: SecretMessage = {
-          id: `sec-${Date.now()}`,
-          chatId: thread.id,
-          sender: 'user',
-          coverText: result.coverText,
-          truePayload: payload,
-          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-          status: 'delivered',
-          urgencyLevel: payload.length > 50 ? 'high' : 'medium',
-          isMasked: true,
-        };
-
-        onSendSecretMessage(newMsg);
-      } catch (err) {
-        console.error('Failed to mask payload:', err);
-      } finally {
-        setIsGeneratingCover(false);
-      }
-    } else {
-      // Toggle switched OFF: completely bypass the translation layer and route the plaintext string normally
       const newMsg: SecretMessage = {
         id: `sec-${Date.now()}`,
         chatId: thread.id,
         sender: 'user',
-        coverText: payload,
+        coverText: result.coverText,
         truePayload: payload,
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
         status: 'delivered',
-        urgencyLevel: 'low',
-        isMasked: false,
+        urgencyLevel: payload.length > 50 ? 'high' : 'medium',
+        isMasked: true,
+        reactions: [],
       };
 
       onSendSecretMessage(newMsg);
+    } catch (err) {
+      console.error('Failed to mask payload:', err);
+    } finally {
+      setIsGeneratingCover(false);
     }
   };
 
@@ -532,7 +519,8 @@ export const ChatRoom: React.FC<ChatRoomProps> = ({
                 ttlSeconds={settings.ttlSeconds}
                 microGestureType={settings.microGestureType}
                 longPressDurationMs={settings.longPressDurationMs}
-                contactName={persona.displayName}
+                contactName={thread.persona?.displayName || persona.displayName}
+                onToggleReaction={onToggleReaction}
               />
             ))}
           </>

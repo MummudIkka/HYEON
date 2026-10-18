@@ -50,6 +50,7 @@ export interface SecretMessage {
     durationSeconds?: number;
     mimeType?: string;
   };
+  reactions?: string[]; // e.g. ['❤️', '👍']
 }
 
 export interface DecoyMessage {

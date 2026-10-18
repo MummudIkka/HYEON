@@ -8,43 +8,64 @@ import {
   Archive, 
   User, 
   Sliders, 
-  Radio, 
   Lock, 
   ShieldCheck, 
-  ExternalLink,
+  Plus,
+  Settings,
+  X,
   Sparkles,
-  Info
+  Check,
+  Radio,
+  ExternalLink
 } from 'lucide-react';
-import { ChatThread, PersonaConfig } from '../types';
+import { ChatThread, PersonaConfig, UserProfile } from '../types';
 
 interface DashboardProps {
   threads: ChatThread[];
   selectedChatId: string | null;
   onSelectChat: (thread: ChatThread) => void;
+  onAddContact: (contact: { name: string; behavioralInstructions: string; sampleStyle: string }) => void;
   onOpenPersonaConfig: () => void;
   onOpenNetworkInspector: () => void;
   onOpenApiKeyGuide: () => void;
   onLockApp: () => void;
   persona: PersonaConfig;
   geminiConfigured: boolean;
+  userProfile?: UserProfile | null;
+  onUpdatePartitions?: (includeDecoy: boolean, includeStandard: boolean) => void;
 }
 
 export const Dashboard: React.FC<DashboardProps> = ({
   threads,
   selectedChatId,
   onSelectChat,
+  onAddContact,
   onOpenPersonaConfig,
   onOpenNetworkInspector,
   onOpenApiKeyGuide,
   onLockApp,
   persona,
   geminiConfigured,
+  userProfile,
+  onUpdatePartitions,
 }) => {
   const [activeTab, setActiveTab] = useState<'chats' | 'calls' | 'archive' | 'profile'>('chats');
   const [searchQuery, setSearchQuery] = useState('');
   const [filterCategory, setFilterCategory] = useState<'all' | 'direct' | 'work' | 'groups'>('all');
   const [selectedThreadIds, setSelectedThreadIds] = useState<string[]>([]);
   const [showDecoyListingModal, setShowDecoyListingModal] = useState(false);
+
+  // Add Contact Modal State
+  const [isAddContactOpen, setIsAddContactOpen] = useState(false);
+  const [newContactName, setNewContactName] = useState('');
+  const [newBehavioralInstructions, setNewBehavioralInstructions] = useState('');
+  const [newSampleStyle, setNewSampleStyle] = useState('');
+
+  // Settings / Partition Traits Modal State
+  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [decoyEnabled, setDecoyEnabled] = useState(userProfile?.includeDecoyPartition !== false);
+  const [standardEnabled, setStandardEnabled] = useState(userProfile?.includeStandardPartition !== false);
+  const [settingsSaved, setSettingsSaved] = useState(false);
 
   const filteredThreads = threads.filter(thread => {
     const matchesSearch = thread.contactName.toLowerCase().includes(searchQuery.toLowerCase()) ||
@@ -60,7 +81,6 @@ export const Dashboard: React.FC<DashboardProps> = ({
       setSelectedThreadIds([]);
     } else {
       setSelectedThreadIds(threads.map(t => t.id));
-      // As requested: "Clicking a prominent 'Select All' button on this dashboard displays the standard, harmless decoy chat listings."
       setShowDecoyListingModal(true);
     }
   };
@@ -72,8 +92,30 @@ export const Dashboard: React.FC<DashboardProps> = ({
     );
   };
 
+  const handleCreateContactSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newContactName.trim()) return;
+
+    onAddContact({
+      name: newContactName.trim(),
+      behavioralInstructions: newBehavioralInstructions.trim() || 'Casual everyday friend, talks about work, coffee, and weekend sports',
+      sampleStyle: newSampleStyle.trim() || 'Hey, did you catch the game earlier? Free for a quick coffee?',
+    });
+
+    setNewContactName('');
+    setNewBehavioralInstructions('');
+    setNewSampleStyle('');
+    setIsAddContactOpen(false);
+  };
+
+  const handleSavePartitionTraits = () => {
+    onUpdatePartitions?.(decoyEnabled, standardEnabled);
+    setSettingsSaved(true);
+    setTimeout(() => setSettingsSaved(false), 2000);
+  };
+
   return (
-    <div className="flex flex-col h-full bg-[#090b10] text-slate-100 select-none">
+    <div className="flex flex-col h-full bg-[#090b10] text-slate-100 select-none relative">
       {/* Top Application Bar */}
       <div className="h-14 border-b border-[#1b1f2b] px-4 flex items-center justify-between bg-[#0c0e14]/90 backdrop-blur-md shrink-0">
         <div className="flex items-center gap-3">
@@ -82,9 +124,9 @@ export const Dashboard: React.FC<DashboardProps> = ({
           </div>
           <div>
             <div className="flex items-center gap-2">
-              <span className="font-semibold text-sm tracking-tight text-white">Mchat</span>
-              <span className="text-[10px] font-mono text-emerald-400 bg-emerald-500/10 px-1.5 py-0.5 rounded border border-emerald-500/20">
-                ONLINE
+              <span className="font-semibold text-sm tracking-tight text-white">Mchat Enclave</span>
+              <span className="text-[10px] font-mono text-cyan-400 bg-cyan-500/10 px-1.5 py-0.5 rounded border border-cyan-500/20">
+                SECURE
               </span>
             </div>
             <p className="text-[11px] text-zinc-400">{threads.length} conversations</p>
@@ -93,6 +135,25 @@ export const Dashboard: React.FC<DashboardProps> = ({
 
         {/* Global Toolbar Actions */}
         <div className="flex items-center gap-2">
+          {/* Prominent "Add Contact" / "Start New Thread" Button in Header */}
+          <button
+            onClick={() => setIsAddContactOpen(true)}
+            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/40 text-cyan-300 text-xs font-medium transition-all shadow-sm"
+            title="Add Contact / Start New Thread"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">Add Contact</span>
+          </button>
+
+          {/* App Settings Header Layout: Update partition environment traits */}
+          <button
+            onClick={() => setIsSettingsOpen(true)}
+            className="p-2 rounded-lg bg-[#121520] hover:bg-[#1a2030] border border-[#1f2536] text-zinc-400 hover:text-white transition-colors"
+            title="Partition Settings & Traits"
+          >
+            <Settings className="w-4 h-4" />
+          </button>
+
           {/* Lock App */}
           <button
             onClick={onLockApp}
@@ -155,28 +216,27 @@ export const Dashboard: React.FC<DashboardProps> = ({
             </button>
           </div>
 
-          {/* Prominent "Select All" Button (Requirement #1) */}
-          <div className="flex items-center gap-2">
-            <button
-              onClick={handleToggleSelectAll}
-              className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium border transition-all ${
-                allSelected
-                  ? 'bg-cyan-500/20 text-cyan-300 border-cyan-500/40 shadow-[0_0_12px_rgba(6,182,212,0.15)]'
-                  : 'bg-[#121622] text-zinc-300 border-[#222a3d] hover:bg-[#181d2c] hover:border-cyan-500/30 hover:text-white'
-              }`}
-              title="Select all threads to inspect standard harmless decoy chat listings"
-            >
-              {allSelected ? (
-                <CheckSquare className="w-4 h-4 text-cyan-400" />
-              ) : (
-                <Square className="w-4 h-4 text-zinc-400" />
-              )}
-              <span className="font-semibold">Select All</span>
-              <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-[#1c2334] text-cyan-300">
-                {selectedThreadIds.length > 0 ? `${selectedThreadIds.length}/${threads.length}` : `${threads.length}`}
-              </span>
-            </button>
-          </div>
+          {/* Select All Button */}
+          {threads.length > 0 && (
+            <div className="flex items-center gap-2">
+              <button
+                onClick={handleToggleSelectAll}
+                className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium border transition-all ${
+                  allSelected
+                    ? 'bg-cyan-500/20 text-cyan-300 border-cyan-500/40 shadow-[0_0_12px_rgba(6,182,212,0.15)]'
+                    : 'bg-[#121622] text-zinc-300 border-[#222a3d] hover:bg-[#181d2c] hover:border-cyan-500/30 hover:text-white'
+                }`}
+                title="Select all threads to inspect standard harmless decoy chat listings"
+              >
+                {allSelected ? (
+                  <CheckSquare className="w-4 h-4 text-cyan-400" />
+                ) : (
+                  <Square className="w-4 h-4 text-zinc-400" />
+                )}
+                <span className="font-semibold">Select All</span>
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Search & Category Filter */}
@@ -187,12 +247,11 @@ export const Dashboard: React.FC<DashboardProps> = ({
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search conversations, contacts, or logs..."
+              placeholder="Search conversations..."
               className="w-full bg-[#11141c] border border-[#1d2230] rounded-lg pl-9 pr-3 py-1.5 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-cyan-500/50"
             />
           </div>
 
-          {/* Category Chips */}
           <div className="flex items-center gap-1 bg-[#10131c] p-0.5 rounded-lg border border-[#1c2230]">
             {(['all', 'direct', 'work', 'groups'] as const).map((cat) => (
               <button
@@ -211,136 +270,236 @@ export const Dashboard: React.FC<DashboardProps> = ({
         </div>
       </div>
 
-      {/* Thread List */}
+      {/* Thread List or Empty Chamber State */}
       <div className="flex-1 overflow-y-auto divide-y divide-[#131620]">
-        {filteredThreads.map((thread) => {
-          const isSelected = selectedThreadIds.includes(thread.id);
-          const isActive = selectedChatId === thread.id;
-
-          return (
-            <div
-              key={thread.id}
-              onClick={() => onSelectChat(thread)}
-              className={`group flex items-center gap-3.5 px-4 py-3.5 cursor-pointer transition-colors relative ${
-                isActive
-                  ? 'bg-[#141926]'
-                  : 'hover:bg-[#0f121a]'
-              }`}
+        {filteredThreads.length === 0 ? (
+          <div className="flex flex-col items-center justify-center p-8 text-center my-auto space-y-4">
+            <div className="w-12 h-12 rounded-2xl bg-[#121622] border border-[#1f2638] flex items-center justify-center text-cyan-400 shadow-xl">
+              <ShieldCheck className="w-6 h-6" />
+            </div>
+            <div className="space-y-1 max-w-xs">
+              <h3 className="font-semibold text-sm text-white">Secure Enclave Initialized</h3>
+              <p className="text-xs text-zinc-400 leading-relaxed">
+                Initial chamber state is empty. Start a new steganographic thread to begin masked messaging.
+              </p>
+            </div>
+            <button
+              onClick={() => setIsAddContactOpen(true)}
+              className="px-4 py-2 bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-black font-semibold text-xs rounded-xl shadow-lg transition-all flex items-center gap-1.5"
             >
-              {/* Checkbox for batch select */}
-              <button
-                onClick={(e) => handleToggleThreadSelection(e, thread.id)}
-                className="text-zinc-500 hover:text-cyan-400 transition-colors p-0.5"
-              >
-                {isSelected ? (
-                  <CheckSquare className="w-4 h-4 text-cyan-400" />
-                ) : (
-                  <Square className="w-4 h-4 group-hover:text-zinc-400" />
-                )}
-              </button>
+              <Plus className="w-4 h-4" />
+              <span>Add Contact / Start Thread</span>
+            </button>
+          </div>
+        ) : (
+          filteredThreads.map((thread) => {
+            const isSelected = selectedThreadIds.includes(thread.id);
+            const isActive = selectedChatId === thread.id;
 
-              {/* Avatar */}
-              <div className="relative">
-                <div className="w-11 h-11 rounded-full flex items-center justify-center font-medium text-sm border bg-[#161a25] border-[#242b3b] text-zinc-300">
+            return (
+              <div
+                key={thread.id}
+                onClick={() => onSelectChat(thread)}
+                className={`group flex items-center gap-3.5 px-4 py-3.5 cursor-pointer transition-colors relative ${
+                  isActive ? 'bg-[#141926]' : 'hover:bg-[#0f121a]'
+                }`}
+              >
+                {selectedThreadIds.length > 0 && (
+                  <button
+                    onClick={(e) => handleToggleThreadSelection(e, thread.id)}
+                    className="text-zinc-500 hover:text-cyan-400 transition-colors p-0.5"
+                  >
+                    {isSelected ? (
+                      <CheckSquare className="w-4 h-4 text-cyan-400" />
+                    ) : (
+                      <Square className="w-4 h-4 group-hover:text-zinc-400" />
+                    )}
+                  </button>
+                )}
+
+                <div className="w-10 h-10 rounded-full flex items-center justify-center font-bold text-xs bg-[#171c2a] border border-[#232b3e] text-zinc-300 shrink-0">
                   {thread.contactName.charAt(0)}
                 </div>
-              </div>
 
-              {/* Thread Info */}
-              <div className="flex-1 min-w-0">
-                <div className="flex items-center justify-between mb-1">
-                  <div className="flex items-center gap-1.5 truncate">
-                    <span className="font-semibold text-sm text-white truncate">
-                      {thread.contactName}
-                    </span>
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-center justify-between mb-1">
+                    <span className="font-semibold text-xs text-white truncate">{thread.contactName}</span>
+                    <span className="text-[10px] font-mono text-zinc-500">{thread.lastTimestamp}</span>
                   </div>
-                  <span className="text-[11px] font-mono text-zinc-500 shrink-0">
-                    {thread.lastTimestamp}
-                  </span>
-                </div>
-
-                <div className="flex items-center justify-between gap-2">
-                  <p className="text-xs text-zinc-400 truncate">
-                    {thread.lastMessage}
-                  </p>
-                  {thread.unreadCount > 0 && (
-                    <span className="shrink-0 px-2 py-0.5 rounded-full bg-cyan-500 text-[#090b10] text-[11px] font-bold">
-                      {thread.unreadCount}
-                    </span>
-                  )}
+                  <p className="text-xs text-zinc-400 truncate">{thread.lastMessage || 'Encrypted cover active'}</p>
                 </div>
               </div>
-            </div>
-          );
-        })}
-
-        {filteredThreads.length === 0 && (
-          <div className="p-8 text-center text-zinc-500 text-xs">
-            No matching threads found in the active workspace.
-          </div>
+            );
+          })
         )}
       </div>
 
-      {/* Decoy Listings Modal triggered by "Select All" (Requirement #1) */}
-      {showDecoyListingModal && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="w-full max-w-2xl bg-[#0f121a] border border-[#21283a] rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[85vh]">
-            <div className="p-4 border-b border-[#1c2232] flex items-center justify-between bg-[#131722]">
+      {/* Prominent Floating Action Button (FAB) for Add Contact */}
+      <div className="absolute bottom-5 right-5 z-20">
+        <button
+          onClick={() => setIsAddContactOpen(true)}
+          className="w-12 h-12 rounded-full bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-black flex items-center justify-center shadow-2xl transition-transform hover:scale-110 active:scale-95 border border-cyan-400/50"
+          title="Add Contact / Start New Thread"
+        >
+          <Plus className="w-6 h-6 stroke-[2.5]" />
+        </button>
+      </div>
+
+      {/* Add Contact Modal inside Secure Enclave (Prompting masking parameters) */}
+      {isAddContactOpen && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-md bg-[#0d1017] border border-[#21283a] rounded-2xl shadow-2xl overflow-hidden flex flex-col animate-fade-in text-left">
+            <div className="p-4 border-b border-[#1b2234] flex items-center justify-between bg-[#111520]">
               <div className="flex items-center gap-2">
-                <MessageSquare className="w-5 h-5 text-cyan-400" />
-                <div>
-                  <h3 className="font-semibold text-sm text-white">All Conversations ({threads.length})</h3>
-                  <p className="text-[11px] text-zinc-400">Quickly select or navigate between active conversation threads</p>
-                </div>
+                <Plus className="w-4 h-4 text-cyan-400" />
+                <h3 className="font-semibold text-sm text-white">Add Enclave Contact</h3>
               </div>
               <button
-                onClick={() => setShowDecoyListingModal(false)}
-                className="text-xs px-3 py-1 rounded bg-[#1c2234] hover:bg-[#252c42] text-zinc-300"
+                onClick={() => setIsAddContactOpen(false)}
+                className="p-1 rounded-lg text-zinc-400 hover:text-white hover:bg-[#1a2132] transition-colors"
               >
-                Close
+                <X className="w-4 h-4" />
               </button>
             </div>
 
-            <div className="p-4 overflow-y-auto space-y-3 flex-1 text-xs">
-              <div className="space-y-2">
-                {threads.map((t) => (
-                  <div key={t.id} className="p-3 rounded-xl bg-[#141824] border border-[#202738] flex items-center justify-between">
-                    <div>
-                      <div className="flex items-center gap-2 mb-1">
-                        <span className="font-semibold text-white">{t.contactName}</span>
-                        <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[#1b2132] text-zinc-400">
-                          {t.category.toUpperCase()}
-                        </span>
-                      </div>
-                      <p className="text-zinc-400 italic">"{t.lastMessage}"</p>
-                    </div>
+            <form onSubmit={handleCreateContactSubmit} className="p-5 space-y-4 text-xs">
+              <p className="text-[11px] text-zinc-400 leading-relaxed">
+                Configure masking parameters for this contact. The background steganographic engine will translate all sensitive messages into this persona's style:
+              </p>
 
-                    <button
-                      onClick={() => {
-                        setShowDecoyListingModal(false);
-                        onSelectChat(t);
-                      }}
-                      className="px-3 py-1.5 rounded-lg bg-[#1f2638] hover:bg-cyan-500/20 hover:text-cyan-300 border border-[#2b354e] text-xs font-medium text-white transition-all flex items-center gap-1"
-                    >
-                      <span>Open</span>
-                      <ExternalLink className="w-3.5 h-3.5" />
-                    </button>
+              <div>
+                <label className="block text-[11px] font-mono text-zinc-300 uppercase tracking-wider mb-1">
+                  Contact Display Name (Mandatory)
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={newContactName}
+                  onChange={(e) => setNewContactName(e.target.value)}
+                  placeholder="e.g. Rahul, Maya, Dr. Henderson"
+                  className="w-full px-3.5 py-2.5 bg-[#121622] border border-[#222a3d] rounded-xl text-white text-xs placeholder-zinc-500 focus:outline-none focus:border-cyan-500/60"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-mono text-zinc-300 uppercase tracking-wider mb-1">
+                  Behavioral Instructions (How they should sound)
+                </label>
+                <textarea
+                  rows={2}
+                  value={newBehavioralInstructions}
+                  onChange={(e) => setNewBehavioralInstructions(e.target.value)}
+                  placeholder="e.g. College sports buddy, writes concisely with occasional Bangalore tech slang and abbreviations"
+                  className="w-full px-3.5 py-2 bg-[#121622] border border-[#222a3d] rounded-xl text-white text-xs placeholder-zinc-500 focus:outline-none focus:border-cyan-500/60"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-mono text-zinc-300 uppercase tracking-wider mb-1">
+                  Custom String Sample (Detailing their conversational style)
+                </label>
+                <textarea
+                  rows={2}
+                  value={newSampleStyle}
+                  onChange={(e) => setNewSampleStyle(e.target.value)}
+                  placeholder="e.g. yo man, did you see the match recap? are we on for badminton this Saturday morning?"
+                  className="w-full px-3.5 py-2 bg-[#121622] border border-[#222a3d] rounded-xl text-white text-xs placeholder-zinc-500 focus:outline-none focus:border-cyan-500/60"
+                />
+              </div>
+
+              <div className="pt-2 flex items-center justify-end gap-2 border-t border-[#1b2234]">
+                <button
+                  type="button"
+                  onClick={() => setIsAddContactOpen(false)}
+                  className="px-3.5 py-2 bg-[#141926] hover:bg-[#1a2132] text-zinc-400 hover:text-white rounded-xl transition-colors"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-black font-semibold rounded-xl shadow transition-all"
+                >
+                  Save & Open Thread
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* App Settings Modal (Update Partition Traits) */}
+      {isSettingsOpen && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-sm bg-[#0d1017] border border-[#21283a] rounded-2xl shadow-2xl overflow-hidden flex flex-col animate-fade-in text-left">
+            <div className="p-4 border-b border-[#1b2234] flex items-center justify-between bg-[#111520]">
+              <div className="flex items-center gap-2">
+                <Settings className="w-4 h-4 text-cyan-400" />
+                <h3 className="font-semibold text-sm text-white">Partition Settings</h3>
+              </div>
+              <button
+                onClick={() => setIsSettingsOpen(false)}
+                className="p-1 rounded-lg text-zinc-400 hover:text-white hover:bg-[#1a2132] transition-colors"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4 text-xs">
+              <p className="text-[11px] text-zinc-400">
+                Update your permanent user partition traits. Disabled partitions will be safely blocked during gateway authentication.
+              </p>
+
+              <div className="space-y-3">
+                <label 
+                  onClick={() => setDecoyEnabled(!decoyEnabled)}
+                  className="flex items-start gap-3 p-3 rounded-xl bg-[#121622] border border-[#202738] hover:border-zinc-600 transition-colors cursor-pointer"
+                >
+                  <div className="mt-0.5 text-cyan-400">
+                    {decoyEnabled ? <CheckSquare className="w-4 h-4 text-cyan-400" /> : <Square className="w-4 h-4 text-zinc-500" />}
                   </div>
-                ))}
-              </div>
-            </div>
+                  <div className="flex-1 min-w-0">
+                    <div className="text-xs font-semibold text-white">Include Decoy Chat Partition</div>
+                    <p className="text-[11px] text-zinc-400 mt-0.5">Duress gateway and prompt-generated decoy rows.</p>
+                  </div>
+                </label>
 
-            <div className="p-3 border-t border-[#1c2232] bg-[#11141e] flex items-center justify-between text-[11px] text-zinc-500 font-mono">
-              <span>{threads.length} CHATS ARCHIVED</span>
-              <button
-                onClick={() => {
-                  setSelectedThreadIds([]);
-                  setShowDecoyListingModal(false);
-                }}
-                className="text-zinc-400 hover:text-white"
-              >
-                Clear Selection
-              </button>
+                <label 
+                  onClick={() => setStandardEnabled(!standardEnabled)}
+                  className="flex items-start gap-3 p-3 rounded-xl bg-[#121622] border border-[#202738] hover:border-zinc-600 transition-colors cursor-pointer"
+                >
+                  <div className="mt-0.5 text-cyan-400">
+                    {standardEnabled ? <CheckSquare className="w-4 h-4 text-cyan-400" /> : <Square className="w-4 h-4 text-zinc-500" />}
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <div className="text-xs font-semibold text-white">Include Standard Chat Partition</div>
+                    <p className="text-[11px] text-zinc-400 mt-0.5">Plain traditional messaging with zero context masking.</p>
+                  </div>
+                </label>
+              </div>
+
+              {settingsSaved && (
+                <div className="p-2.5 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-xs flex items-center gap-2">
+                  <Check className="w-4 h-4" />
+                  <span>Partition traits saved permanently.</span>
+                </div>
+              )}
+
+              <div className="pt-2 flex items-center justify-end gap-2 border-t border-[#1b2234]">
+                <button
+                  type="button"
+                  onClick={() => setIsSettingsOpen(false)}
+                  className="px-3.5 py-2 bg-[#141926] hover:bg-[#1a2132] text-zinc-400 hover:text-white rounded-xl transition-colors"
+                >
+                  Close
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSavePartitionTraits}
+                  className="px-4 py-2 bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-black font-semibold rounded-xl shadow transition-all"
+                >
+                  Save Traits
+                </button>
+              </div>
             </div>
           </div>
         </div>
