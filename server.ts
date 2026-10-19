@@ -436,6 +436,29 @@ app.get('/api/sync/puter-room', (req: Request, res: Response) => {
   res.json({ messages: puterRoomStore[roomKey] || [] });
 });
 
+// Generic Puter KV Store Relay (Zero-Popup Serverless KV)
+const puterKVStore: Record<string, any> = {};
+
+app.post('/api/sync/puter-kv', (req: Request, res: Response) => {
+  const { key, value } = req.body;
+  if (!key) {
+    res.status(400).json({ error: 'key is required' });
+    return;
+  }
+  const cleanKey = String(key).trim();
+  puterKVStore[cleanKey] = value;
+  res.json({ success: true, key: cleanKey });
+});
+
+app.get('/api/sync/puter-kv', (req: Request, res: Response) => {
+  const key = (req.query.key as string || '').trim();
+  if (!key) {
+    res.status(400).json({ error: 'key query parameter required' });
+    return;
+  }
+  res.json({ success: true, key, value: puterKVStore[key] || null });
+});
+
 // ==========================================
 // CHAT REQUESTS & MASKED CONNECTION STORE
 // Handles private routing by real username/email while keeping identities

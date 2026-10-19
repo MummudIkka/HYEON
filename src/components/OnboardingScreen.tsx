@@ -13,9 +13,13 @@ import {
   Eye, 
   EyeOff,
   CheckCircle2,
-  AlertCircle
+  AlertCircle,
+  ShieldAlert,
+  GraduationCap,
+  Quote
 } from 'lucide-react';
 import { UserProfile } from '../types';
+import { INTERFACE_PARTITION_STRINGS } from '../constants/partitionDescriptions';
 
 interface OnboardingScreenProps {
   onComplete: (user: UserProfile) => void;
@@ -130,9 +134,9 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({ onComplete }
         }}
       />
 
-      <div className="w-full max-w-md my-auto py-6 z-10">
+      <div className="w-full max-w-2xl my-auto py-6 z-10 space-y-5">
         {/* Header Branding */}
-        <div className="flex flex-col items-center text-center mb-6">
+        <div className="flex flex-col items-center text-center">
           <div className="w-14 h-14 rounded-2xl bg-[#10131c] border border-[#202738] flex items-center justify-center mb-3 shadow-2xl relative">
             <div className="absolute inset-0 rounded-2xl bg-cyan-500/10 blur-xl opacity-60" />
             <Shield className="w-7 h-7 text-cyan-400 relative z-10" />
@@ -140,9 +144,66 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({ onComplete }
           <h1 className="text-xl font-bold tracking-tight text-white mb-1">
             MCHAT Protocol Onboarding
           </h1>
-          <p className="text-xs text-zinc-400 max-w-sm leading-relaxed">
+          <p className="text-xs text-zinc-400 max-w-md leading-relaxed">
             Configure your persistent account credentials and partition traits before initializing the primary gateway.
           </p>
+        </div>
+
+        {/* Structural Description Panel: Exact Architectural & Security Protocol Definitions */}
+        <div className="bg-[#0b0e15] border border-[#1d2436] rounded-2xl p-5 shadow-2xl relative overflow-hidden space-y-4">
+          <div className="flex items-center gap-2 pb-3 border-b border-[#182030]">
+            <Layers className="w-4 h-4 text-cyan-400" />
+            <h2 className="text-xs font-bold text-white uppercase tracking-wider font-mono">
+              Structural Description Panel & Partition Definitions
+            </h2>
+          </div>
+
+          {/* Philosophy / Security Manifesto Banner */}
+          <div className="p-3.5 rounded-xl bg-gradient-to-r from-cyan-950/40 via-[#0e1626] to-blue-950/40 border border-cyan-500/30 text-xs text-cyan-100 flex items-start gap-3">
+            <Quote className="w-4 h-4 text-cyan-400 shrink-0 mt-0.5" />
+            <p className="leading-relaxed font-medium">
+              "{INTERFACE_PARTITION_STRINGS.manifesto_text}"
+            </p>
+          </div>
+
+          {/* Three Structural Partition Cards */}
+          <div className="space-y-2.5">
+            {/* Duress Partition Definition */}
+            <div className="p-3 rounded-xl bg-[#10141f] border border-amber-500/30 space-y-1">
+              <div className="flex items-center gap-2">
+                <span className="w-2 h-2 rounded-full bg-amber-400"></span>
+                <span className="text-xs font-bold text-amber-300">Duress Partition</span>
+                <span className="text-[10px] font-mono text-amber-400/70 border border-amber-500/30 px-1 rounded bg-amber-500/10">AI DECOY LOG</span>
+              </div>
+              <p className="text-xs text-zinc-300 leading-relaxed pl-4">
+                "{INTERFACE_PARTITION_STRINGS.duress_partition_text}"
+              </p>
+            </div>
+
+            {/* Standard Partition Definition */}
+            <div className="p-3 rounded-xl bg-[#10141f] border border-blue-500/30 space-y-1">
+              <div className="flex items-center gap-2">
+                <span className="w-2 h-2 rounded-full bg-blue-400"></span>
+                <span className="text-xs font-bold text-blue-300">Standard Partition</span>
+                <span className="text-[10px] font-mono text-blue-400/70 border border-blue-500/30 px-1 rounded bg-blue-500/10">NORMAL MESSAGING APPS</span>
+              </div>
+              <p className="text-xs text-zinc-300 leading-relaxed pl-4">
+                "{INTERFACE_PARTITION_STRINGS.standard_partition_text}"
+              </p>
+            </div>
+
+            {/* Real-Time Encrypted Messaging System */}
+            <div className="p-3 rounded-xl bg-[#10141f] border border-cyan-500/30 space-y-1">
+              <div className="flex items-center gap-2">
+                <span className="w-2 h-2 rounded-full bg-cyan-400"></span>
+                <span className="text-xs font-bold text-cyan-300">Real-Time Encrypted Messaging System</span>
+                <span className="text-[10px] font-mono text-cyan-400/70 border border-cyan-500/30 px-1 rounded bg-cyan-500/10">SECURE ENCLAVE</span>
+              </div>
+              <p className="text-xs text-zinc-300 leading-relaxed pl-4">
+                "{INTERFACE_PARTITION_STRINGS.secure_enclave_text}"
+              </p>
+            </div>
+          </div>
         </div>
 
         {/* Setup Card */}
@@ -277,7 +338,7 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({ onComplete }
                     <span className="text-[10px] font-mono text-amber-400/80">Duress Gateway</span>
                   </div>
                   <p className="text-[11px] text-zinc-400 mt-0.5 leading-relaxed">
-                    Bypasses real messaging system and spins up an interactive decoy log of automated AI conversations built from prompts.
+                    {INTERFACE_PARTITION_STRINGS.duress_partition_text}
                   </p>
                 </div>
               </label>
@@ -299,7 +360,7 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({ onComplete }
                     <span className="text-[10px] font-mono text-blue-400/80">Traditional Chats</span>
                   </div>
                   <p className="text-[11px] text-zinc-400 mt-0.5 leading-relaxed">
-                    Opens standard chats for school groups and study teams without steganographic filters or hidden UI layers.
+                    {INTERFACE_PARTITION_STRINGS.standard_partition_text}
                   </p>
                 </div>
               </label>
