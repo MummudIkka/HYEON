@@ -24,7 +24,12 @@ interface DashboardProps {
   threads: ChatThread[];
   selectedChatId: string | null;
   onSelectChat: (thread: ChatThread) => void;
-  onAddContact: (contact: { name: string; behavioralInstructions: string; sampleStyle: string }) => void;
+  onAddContact: (contact: { 
+    recipientIdentifier: string; 
+    name: string; 
+    behavioralInstructions: string; 
+    sampleStyle: string 
+  }) => void;
   onOpenPersonaConfig: () => void;
   onOpenNetworkInspector: () => void;
   onOpenApiKeyGuide: () => void;
@@ -33,6 +38,7 @@ interface DashboardProps {
   geminiConfigured: boolean;
   userProfile?: UserProfile | null;
   onUpdatePartitions?: (includeDecoy: boolean, includeStandard: boolean) => void;
+  onSwitchUser?: (newUser: UserProfile) => void;
 }
 
 export const Dashboard: React.FC<DashboardProps> = ({
@@ -48,6 +54,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
   geminiConfigured,
   userProfile,
   onUpdatePartitions,
+  onSwitchUser,
 }) => {
   const [activeTab, setActiveTab] = useState<'chats' | 'calls' | 'archive' | 'profile'>('chats');
   const [searchQuery, setSearchQuery] = useState('');
@@ -55,17 +62,65 @@ export const Dashboard: React.FC<DashboardProps> = ({
   const [selectedThreadIds, setSelectedThreadIds] = useState<string[]>([]);
   const [showDecoyListingModal, setShowDecoyListingModal] = useState(false);
 
-  // Add Contact Modal State
+  // Add Contact Modal State (Recipient Username/Email + Masking Cover Profile)
   const [isAddContactOpen, setIsAddContactOpen] = useState(false);
-  const [newContactName, setNewContactName] = useState('');
-  const [newBehavioralInstructions, setNewBehavioralInstructions] = useState('');
-  const [newSampleStyle, setNewSampleStyle] = useState('');
+  const [recipientIdentifier, setRecipientIdentifier] = useState('');
+  const [newContactName, setNewContactName] = useState('Alex');
+  const [newBehavioralInstructions, setNewBehavioralInstructions] = useState('Casual everyday friend, talks about work, coffee, and weekend sports');
+  const [newSampleStyle, setNewSampleStyle] = useState('Hey, did you catch the game earlier? Free for a quick coffee?');
+  const [registeredUsers, setRegisteredUsers] = useState<Array<{ username: string; email: string }>>([]);
+  const [selectedPreset, setSelectedPreset] = useState<'casual' | 'study' | 'work' | 'custom'>('casual');
+
+  // Load registered users from subs table when modal opens
+  React.useEffect(() => {
+    if (isAddContactOpen) {
+      fetch('/api/subs/list')
+        .then(res => res.json())
+        .then(data => {
+          if (data.users && Array.isArray(data.users)) {
+            setRegisteredUsers(data.users);
+          }
+        })
+        .catch(() => {});
+    }
+  }, [isAddContactOpen]);
 
   // Settings / Partition Traits Modal State
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [decoyEnabled, setDecoyEnabled] = useState(userProfile?.includeDecoyPartition !== false);
   const [standardEnabled, setStandardEnabled] = useState(userProfile?.includeStandardPartition !== false);
   const [settingsSaved, setSettingsSaved] = useState(false);
+
+  const presets = [
+    {
+      id: 'casual' as const,
+      name: 'Casual Friend',
+      fakeName: 'Alex',
+      instructions: 'Casual everyday friend, talks about sports, coffee, and weekend road trips',
+      sample: 'Hey, did you catch the match highlights? Free for a quick coffee later?',
+    },
+    {
+      id: 'study' as const,
+      name: 'Study Partner',
+      fakeName: 'Jordan',
+      instructions: 'Campus study partner, talks about assignments, lectures, and exams',
+      sample: 'Did you review those slide notes for tomorrow? Meeting at the library after lunch?',
+    },
+    {
+      id: 'work' as const,
+      name: 'Colleague',
+      fakeName: 'Taylor',
+      instructions: 'Tech colleague texting style, brief notes on code reviews and sync times',
+      sample: 'Quick heads up: the design sync is moved to 3:30 PM. Let me know if that works.',
+    },
+  ];
+
+  const handleApplyPreset = (p: typeof presets[0]) => {
+    setSelectedPreset(p.id);
+    setNewContactName(p.fakeName);
+    setNewBehavioralInstructions(p.instructions);
+    setNewSampleStyle(p.sample);
+  };
 
   const filteredThreads = threads.filter(thread => {
     const matchesSearch = thread.contactName.toLowerCase().includes(searchQuery.toLowerCase()) ||
@@ -94,15 +149,17 @@ export const Dashboard: React.FC<DashboardProps> = ({
 
   const handleCreateContactSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newContactName.trim()) return;
+    if (!recipientIdentifier.trim() || !newContactName.trim()) return;
 
     onAddContact({
-      name: newContactName.trim(),
+      recipientIdentifier: recipientIdentifier.trim(),
+      name: newContactName.trim(), // Fake username / cover profile name
       behavioralInstructions: newBehavioralInstructions.trim() || 'Casual everyday friend, talks about work, coffee, and weekend sports',
       sampleStyle: newSampleStyle.trim() || 'Hey, did you catch the game earlier? Free for a quick coffee?',
     });
 
-    setNewContactName('');
+    setRecipientIdentifier('');
+    setNewContactName('Alex');
     setNewBehavioralInstructions('');
     setNewSampleStyle('');
     setIsAddContactOpen(false);
@@ -352,7 +409,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
             <div className="p-4 border-b border-[#1b2234] flex items-center justify-between bg-[#111520]">
               <div className="flex items-center gap-2">
                 <Plus className="w-4 h-4 text-cyan-400" />
-                <h3 className="font-semibold text-sm text-white">Add Enclave Contact</h3>
+                <h3 className="font-semibold text-sm text-white">Start New Secure Contact</h3>
               </div>
               <button
                 onClick={() => setIsAddContactOpen(false)}
@@ -363,48 +420,132 @@ export const Dashboard: React.FC<DashboardProps> = ({
             </div>
 
             <form onSubmit={handleCreateContactSubmit} className="p-5 space-y-4 text-xs">
-              <p className="text-[11px] text-zinc-400 leading-relaxed">
-                Configure masking parameters for this contact. The background steganographic engine will translate all sensitive messages into this persona's style:
-              </p>
-
-              <div>
-                <label className="block text-[11px] font-mono text-zinc-300 uppercase tracking-wider mb-1">
-                  Contact Display Name (Mandatory)
-                </label>
+              {/* Recipient Real Username or Email (Used strictly for delivery routing) */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <label className="block text-[11px] font-mono text-cyan-300 uppercase tracking-wider">
+                    Recipient Real Username or Email *
+                  </label>
+                  <span className="text-[10px] font-mono text-zinc-500">Routing Target</span>
+                </div>
                 <input
                   type="text"
                   required
-                  value={newContactName}
-                  onChange={(e) => setNewContactName(e.target.value)}
-                  placeholder="e.g. Rahul, Maya, Dr. Henderson"
-                  className="w-full px-3.5 py-2.5 bg-[#121622] border border-[#222a3d] rounded-xl text-white text-xs placeholder-zinc-500 focus:outline-none focus:border-cyan-500/60"
+                  value={recipientIdentifier}
+                  onChange={(e) => setRecipientIdentifier(e.target.value)}
+                  placeholder="e.g. operator, eshan, user2@mchat.network"
+                  className="w-full px-3.5 py-2.5 bg-[#121622] border border-[#222a3d] focus:border-cyan-500/60 rounded-xl text-white text-xs placeholder-zinc-500 focus:outline-none"
                 />
+
+                {/* Privacy Guarantee Note */}
+                <div className="p-2 rounded-lg bg-[#0c0f16] border border-[#1b2232] text-[11px] text-zinc-400 flex items-start gap-2">
+                  <span className="text-cyan-400 font-bold shrink-0 mt-0.5">🔒</span>
+                  <span>
+                    <strong>Confidential Routing:</strong> This email or username will <strong>NOT</strong> be displayed once the conversation begins. Only your chosen cover profile will be visible.
+                  </span>
+                </div>
+
+                {/* Registered Network Users Quick Pill selector */}
+                {registeredUsers.length > 0 && (
+                  <div className="pt-1">
+                    <span className="text-[10px] text-zinc-500 font-mono">Quick-Select Registered Users:</span>
+                    <div className="flex flex-wrap gap-1.5 mt-1">
+                      {registeredUsers.map((u) => (
+                        <button
+                          key={u.username}
+                          type="button"
+                          onClick={() => setRecipientIdentifier(u.username)}
+                          className={`px-2 py-0.5 text-[10px] rounded-md font-mono border transition-all ${
+                            recipientIdentifier.toLowerCase() === u.username.toLowerCase()
+                              ? 'bg-cyan-500/20 text-cyan-300 border-cyan-500/40'
+                              : 'bg-[#10141f] text-zinc-400 border-[#1f2738] hover:text-white'
+                          }`}
+                        >
+                          @{u.username}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
 
-              <div>
-                <label className="block text-[11px] font-mono text-zinc-300 uppercase tracking-wider mb-1">
-                  Behavioral Instructions (How they should sound)
-                </label>
-                <textarea
-                  rows={2}
-                  value={newBehavioralInstructions}
-                  onChange={(e) => setNewBehavioralInstructions(e.target.value)}
-                  placeholder="e.g. College sports buddy, writes concisely with occasional Bangalore tech slang and abbreviations"
-                  className="w-full px-3.5 py-2 bg-[#121622] border border-[#222a3d] rounded-xl text-white text-xs placeholder-zinc-500 focus:outline-none focus:border-cyan-500/60"
-                />
-              </div>
+              {/* Cover Profile & Masking Settings */}
+              <div className="pt-2 border-t border-[#1b2234] space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-mono uppercase text-zinc-300">Cover Profile & Masking</span>
+                  <span className="text-[10px] text-zinc-500 font-mono">Disguise Persona</span>
+                </div>
 
-              <div>
-                <label className="block text-[11px] font-mono text-zinc-300 uppercase tracking-wider mb-1">
-                  Custom String Sample (Detailing their conversational style)
-                </label>
-                <textarea
-                  rows={2}
-                  value={newSampleStyle}
-                  onChange={(e) => setNewSampleStyle(e.target.value)}
-                  placeholder="e.g. yo man, did you see the match recap? are we on for badminton this Saturday morning?"
-                  className="w-full px-3.5 py-2 bg-[#121622] border border-[#222a3d] rounded-xl text-white text-xs placeholder-zinc-500 focus:outline-none focus:border-cyan-500/60"
-                />
+                {/* Quick Presets */}
+                <div className="grid grid-cols-3 gap-2">
+                  {presets.map((p) => (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => handleApplyPreset(p)}
+                      className={`p-2 rounded-xl text-left border transition-all ${
+                        selectedPreset === p.id
+                          ? 'bg-cyan-500/15 border-cyan-500/50 text-cyan-200'
+                          : 'bg-[#121622] border-[#202738] text-zinc-400 hover:text-white hover:bg-[#181d2c]'
+                      }`}
+                    >
+                      <div className="font-semibold text-[11px]">{p.name}</div>
+                      <div className="text-[10px] text-zinc-500 truncate">{p.fakeName}</div>
+                    </button>
+                  ))}
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-mono text-zinc-300 uppercase tracking-wider mb-1">
+                    Fake Username / Display Name (Displayed in UI) *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={newContactName}
+                    onChange={(e) => {
+                      setNewContactName(e.target.value);
+                      setSelectedPreset('custom');
+                    }}
+                    placeholder="e.g. Alex, Maya, Study Partner"
+                    className="w-full px-3.5 py-2.5 bg-[#121622] border border-[#222a3d] rounded-xl text-white text-xs placeholder-zinc-500 focus:outline-none focus:border-cyan-500/60"
+                  />
+                  <span className="text-[10px] text-zinc-500 mt-1 block">
+                    This fake username will replace the recipient's real identity in your chat interface.
+                  </span>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-mono text-zinc-300 uppercase tracking-wider mb-1">
+                    Behavioral Instructions & Tone
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={newBehavioralInstructions}
+                    onChange={(e) => {
+                      setNewBehavioralInstructions(e.target.value);
+                      setSelectedPreset('custom');
+                    }}
+                    placeholder="e.g. College sports buddy, writes concisely with casual everyday slang"
+                    className="w-full px-3.5 py-2 bg-[#121622] border border-[#222a3d] rounded-xl text-white text-xs placeholder-zinc-500 focus:outline-none focus:border-cyan-500/60"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-mono text-zinc-300 uppercase tracking-wider mb-1">
+                    Custom String Sample (Style Reference)
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={newSampleStyle}
+                    onChange={(e) => {
+                      setNewSampleStyle(e.target.value);
+                      setSelectedPreset('custom');
+                    }}
+                    placeholder="e.g. Hey, did you see the match recap? Free for badminton this weekend?"
+                    className="w-full px-3.5 py-2 bg-[#121622] border border-[#222a3d] rounded-xl text-white text-xs placeholder-zinc-500 focus:outline-none focus:border-cyan-500/60"
+                  />
+                </div>
               </div>
 
               <div className="pt-2 flex items-center justify-end gap-2 border-t border-[#1b2234]">
@@ -417,9 +558,9 @@ export const Dashboard: React.FC<DashboardProps> = ({
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-2 bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-black font-semibold rounded-xl shadow transition-all"
+                  className="px-4 py-2 bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-black font-semibold rounded-xl shadow transition-all flex items-center gap-1.5"
                 >
-                  Save & Open Thread
+                  <span>Start Chat & Send Request</span>
                 </button>
               </div>
             </form>

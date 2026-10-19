@@ -9,9 +9,14 @@ import {
   Clock, 
   Fingerprint, 
   KeyRound,
-  ShieldAlert
+  ShieldAlert,
+  MousePointerClick,
+  Smile,
+  Terminal,
+  Cloud
 } from 'lucide-react';
-import { PersonaConfig, ProtocolSettings } from '../types';
+import { PersonaConfig, ProtocolSettings, GestureTriggerProtocol } from '../types';
+import { parseGestureTriggerPrompt, DEFAULT_GESTURE_PROTOCOL, saveUserGestureRules } from '../services/puterService';
 
 interface PersonaConfigModalProps {
   isOpen: boolean;
@@ -35,21 +40,61 @@ export const PersonaConfigModal: React.FC<PersonaConfigModalProps> = ({
   const [activeTab, setActiveTab] = useState<'persona' | 'protocol'>('persona');
   const [saveSuccess, setSaveSuccess] = useState(false);
 
+  // Custom User-Defined Gesture & Trigger State (Puter.js Serverless KV)
+  const [gesturePromptInput, setGesturePromptInput] = useState<string>(
+    settings.gesture_trigger_protocol?.rawInputString || DEFAULT_GESTURE_PROTOCOL.rawInputString
+  );
+  const [parsedGesture, setParsedGesture] = useState<GestureTriggerProtocol>(
+    settings.gesture_trigger_protocol || DEFAULT_GESTURE_PROTOCOL
+  );
+
   if (!isOpen) return null;
 
-  const handleSave = (e: React.FormEvent) => {
+  const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!formData.displayName.trim()) {
       formData.displayName = 'Rahul';
     }
+
+    const updatedSettings: ProtocolSettings = {
+      ...settingsData,
+      gesture_trigger_protocol: parsedGesture,
+    };
+
+    // Save to Puter.js serverless KV store and local storage
+    try {
+      await saveUserGestureRules(parsedGesture);
+    } catch {}
+
     onSavePersona(formData);
-    onSaveSettings(settingsData);
+    onSaveSettings(updatedSettings);
     setSaveSuccess(true);
     setTimeout(() => {
       setSaveSuccess(false);
       onClose();
     }, 600);
   };
+
+  const handleGestureInputChange = (prompt: string) => {
+    setGesturePromptInput(prompt);
+    const parsed = parseGestureTriggerPrompt(prompt);
+    setParsedGesture(parsed);
+    setSettingsData(prev => ({
+      ...prev,
+      gesture_trigger_protocol: parsed,
+      microGestureType: parsed.mode === 'interaction' && (parsed.action === 'double-click' || parsed.action === 'double-tap') 
+        ? 'double-tap' 
+        : 'long-press',
+    }));
+  };
+
+  const presetTriggers = [
+    { label: '🖱️ Double-Click', prompt: 'Double-click message bubble' },
+    { label: '👆 Long-Press (1.5s)', prompt: 'Hold message for 1.5s' },
+    { label: '👍❤️ Emoji Combo', prompt: 'Tap thumbs up 👍 then heart ❤️' },
+    { label: '🦎 Code: chameleon', prompt: 'code word: chameleon' },
+    { label: '🔒 Code: stealth99', prompt: 'code word: stealth99' },
+  ];
 
   const applyPreset = (preset: Partial<PersonaConfig>) => {
     setFormData(prev => ({
@@ -262,42 +307,114 @@ export const PersonaConfigModal: React.FC<PersonaConfigModalProps> = ({
                 </div>
               </div>
 
-              {/* Micro-Gesture Trigger Choice */}
-              <div className="p-3.5 rounded-xl bg-[#141824] border border-[#202738] space-y-3">
-                <div className="flex items-center gap-2">
-                  <Fingerprint className="w-4 h-4 text-cyan-400" />
-                  <div>
-                    <div className="font-semibold text-white">Micro-Gesture Trigger Mechanism</div>
-                    <div className="text-[11px] text-zinc-400">Select how sensitive payloads are unmasked on screen</div>
+              {/* User-Defined Custom Gesture and Trigger Configuration (gesture_trigger_protocol) */}
+              <div className="p-4 rounded-xl bg-[#141824] border border-[#202738] space-y-3.5">
+                <div className="flex items-center justify-between pb-1 border-b border-[#1b2234]">
+                  <div className="flex items-center gap-2">
+                    <Fingerprint className="w-4 h-4 text-cyan-400" />
+                    <div>
+                      <div className="font-semibold text-white text-xs">Custom Trigger Protocol (<span className="font-mono text-cyan-300">gesture_trigger_protocol</span>)</div>
+                      <div className="text-[11px] text-zinc-400">Define hidden decryption trigger using natural language</div>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-cyan-950/60 border border-cyan-800/60 text-[10px] font-mono text-cyan-300">
+                    <Cloud className="w-3 h-3 text-cyan-400 animate-pulse" />
+                    <span>Puter.js KV Stream</span>
                   </div>
                 </div>
 
-                <div className="grid grid-cols-2 gap-3 pt-1">
-                  <button
-                    type="button"
-                    onClick={() => setSettingsData({ ...settingsData, microGestureType: 'long-press' })}
-                    className={`p-3 rounded-lg border text-left transition-all ${
-                      settingsData.microGestureType === 'long-press'
-                        ? 'bg-cyan-500/15 border-cyan-500/40 text-cyan-300 shadow-[0_0_12px_rgba(6,182,212,0.12)]'
-                        : 'bg-[#10141e] border-[#1d2334] text-zinc-300 hover:bg-[#161c2a]'
-                    }`}
-                  >
-                    <div className="font-semibold">Long Press (1.5s Hold)</div>
-                    <div className="text-[10px] text-zinc-400 mt-1">Requires sustained touch with visual charging ring. Highly covert.</div>
-                  </button>
+                {/* Natural Language Prompt Input */}
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <label className="block text-[11px] font-mono text-zinc-300 uppercase tracking-wider">
+                      Trigger Prompt / Natural Language String
+                    </label>
+                    <span className="text-[10px] text-zinc-500 font-mono">Dynamic Parser</span>
+                  </div>
+                  <div className="relative">
+                    <input
+                      type="text"
+                      value={gesturePromptInput}
+                      onChange={(e) => handleGestureInputChange(e.target.value)}
+                      placeholder='e.g. "double-click message", "tap thumbs up then heart", "chameleon"'
+                      className="w-full px-3.5 py-2.5 bg-[#0f121a] border border-[#21293b] focus:border-cyan-500/60 rounded-xl text-white text-xs placeholder-zinc-500 focus:outline-none pr-10 font-mono"
+                    />
+                    <Terminal className="w-4 h-4 text-cyan-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  </div>
+                </div>
 
-                  <button
-                    type="button"
-                    onClick={() => setSettingsData({ ...settingsData, microGestureType: 'double-tap' })}
-                    className={`p-3 rounded-lg border text-left transition-all ${
-                      settingsData.microGestureType === 'double-tap'
-                        ? 'bg-cyan-500/15 border-cyan-500/40 text-cyan-300 shadow-[0_0_12px_rgba(6,182,212,0.12)]'
-                        : 'bg-[#10141e] border-[#1d2334] text-zinc-300 hover:bg-[#161c2a]'
-                    }`}
-                  >
-                    <div className="font-semibold">Double-Tap</div>
-                    <div className="text-[10px] text-zinc-400 mt-1">Instant rapid double-click trigger with haptic feedback.</div>
-                  </button>
+                {/* Quick Presets */}
+                <div className="space-y-1">
+                  <span className="text-[10px] font-mono text-zinc-500 uppercase">Quick Presets:</span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {presetTriggers.map((p, idx) => (
+                      <button
+                        key={idx}
+                        type="button"
+                        onClick={() => handleGestureInputChange(p.prompt)}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-medium border transition-all ${
+                          gesturePromptInput.toLowerCase() === p.prompt.toLowerCase()
+                            ? 'bg-cyan-500/20 text-cyan-300 border-cyan-500/50 shadow-sm'
+                            : 'bg-[#0f121a] text-zinc-400 border-[#1f2638] hover:text-white hover:border-zinc-500'
+                        }`}
+                      >
+                        {p.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Dynamic Mode Parser Card */}
+                <div className="p-3 rounded-xl bg-[#0d1017] border border-[#1d2334] space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[10px] font-mono uppercase text-zinc-500">Assigned Event Mode:</span>
+                    <span className={`px-2 py-0.5 rounded-full text-[10px] font-mono font-semibold uppercase border ${
+                      parsedGesture.mode === 'interaction'
+                        ? 'bg-blue-500/15 text-blue-300 border-blue-500/30'
+                        : parsedGesture.mode === 'multi-emoji'
+                        ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                        : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                    }`}>
+                      {parsedGesture.mode === 'interaction' 
+                        ? 'Interaction State' 
+                        : parsedGesture.mode === 'multi-emoji'
+                        ? 'Multi-Emoji Combination'
+                        : 'Steganographic Code Word'}
+                    </span>
+                  </div>
+
+                  <div className="flex items-start gap-2.5 pt-1 text-xs text-zinc-300">
+                    {parsedGesture.mode === 'interaction' && (
+                      <MousePointerClick className="w-4 h-4 text-blue-400 shrink-0 mt-0.5" />
+                    )}
+                    {parsedGesture.mode === 'multi-emoji' && (
+                      <Smile className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                    )}
+                    {parsedGesture.mode === 'stegano-codeword' && (
+                      <Terminal className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                    )}
+                    <div className="leading-relaxed">
+                      <div className="font-semibold text-white">
+                        {parsedGesture.summaryDescription}
+                      </div>
+                      <div className="text-[11px] text-zinc-400 mt-0.5">
+                        {parsedGesture.mode === 'interaction' && (
+                          <span>Standard UI action executed directly on dark message bubble container.</span>
+                        )}
+                        {parsedGesture.mode === 'multi-emoji' && (
+                          <span>Sequential emoji reactions tapped on message reaction bar ({parsedGesture.emojiSequence?.join(' → ')}).</span>
+                        )}
+                        {parsedGesture.mode === 'stegano-codeword' && (
+                          <span>Secret alpha-numeric phrase typed into composer input to bypass LLM cover mask.</span>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="pt-2 border-t border-white/5 flex items-center justify-between text-[10px] font-mono text-zinc-500">
+                    <span>Serverless KV Key: user_gesture_rules</span>
+                    <span className="text-cyan-400">Ephemeral TTL: {settingsData.ttlSeconds}s</span>
+                  </div>
                 </div>
               </div>
 

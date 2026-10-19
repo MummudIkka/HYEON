@@ -61,9 +61,27 @@ export interface DecoyMessage {
   status: 'sent' | 'delivered' | 'read';
 }
 
+export interface ChatRequest {
+  id: string;
+  fromRealUsername: string; // Real username shown ONLY during incoming invitation/request
+  fromRealEmail?: string;
+  toIdentifier: string; // Target real username or email used for delivery
+  senderFakeName?: string;
+  initialCoverText?: string;
+  initialPayload?: string;
+  status: 'pending' | 'accepted' | 'declined';
+  createdAt: string;
+  recipientFakeName?: string;
+  recipientTone?: string;
+  recipientSample?: string;
+}
+
 export interface ChatThread {
   id: string;
-  contactName: string;
+  contactName: string; // The FAKE USERNAME / COVER PROFILE NAME (displayed in UI)
+  recipientIdentifier?: string; // Real username or email, strictly hidden from active chat UI
+  senderIdentifier?: string;
+  connectedRequestId?: string;
   avatarSeed: string;
   roleOrBio: string;
   lastMessage: string;
@@ -114,6 +132,17 @@ export interface DecoyPromptGeneratedRow {
   }[];
 }
 
+export type GestureTriggerMode = 'interaction' | 'multi-emoji' | 'stegano-codeword';
+
+export interface GestureTriggerProtocol {
+  rawInputString: string; // User-defined natural-language prompt or input string
+  mode: GestureTriggerMode; // 'interaction' | 'multi-emoji' | 'stegano-codeword'
+  action?: 'double-click' | 'double-tap' | 'long-press';
+  emojiSequence?: string[]; // e.g. ['👍', '❤️']
+  codeWord?: string; // e.g. 'chameleon'
+  summaryDescription: string;
+}
+
 export interface ProtocolSettings {
   ttlSeconds: number; // 5 to 10 seconds
   microGestureType: 'long-press' | 'double-tap';
@@ -121,4 +150,5 @@ export interface ProtocolSettings {
   secondaryPasswordHash: string; // secondary password to unlock real board
   pins: TriplePinConfig;
   primaryPin: string; // legacy fallback
+  gesture_trigger_protocol?: GestureTriggerProtocol;
 }

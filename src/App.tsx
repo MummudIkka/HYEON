@@ -8,6 +8,7 @@ import { StandardMessagingView } from './components/StandardMessagingView';
 import { PersonaConfigModal } from './components/PersonaConfigModal';
 import { NetworkInspectorModal } from './components/NetworkInspectorModal';
 import { ApiKeyModal } from './components/ApiKeyModal';
+import { IncomingChatRequestModal } from './components/IncomingChatRequestModal';
 import { 
   DEFAULT_PERSONA, 
   DEFAULT_SETTINGS, 
@@ -16,13 +17,15 @@ import {
 } from './data/mockData';
 import { 
   AuthRoutingProfile, 
+  ChatRequest,
   ChatThread, 
   PersonaConfig, 
   ProtocolSettings, 
   SecretMessage,
   UserProfile 
 } from './types';
-import { fetchConfigStatus } from './services/geminiService';
+import { fetchConfigStatus, generateSteganoCover } from './services/geminiService';
+import { loadUserGestureRules } from './services/puterService';
 import { enclaveMemoryManager } from './utils/enclaveMemoryManager';
 import { ShieldCheck, Lock } from 'lucide-react';
 
@@ -62,6 +65,9 @@ export default function App() {
     purgedBytes: 0,
   });
 
+  // Incoming Chat Request & Cover Profile Configuration State
+  const [pendingIncomingRequest, setPendingIncomingRequest] = useState<ChatRequest | null>(null);
+
   // Modals for Secure Enclave
   const [isPersonaModalOpen, setIsPersonaModalOpen] = useState(false);
   const [isNetworkModalOpen, setIsNetworkModalOpen] = useState(false);
@@ -71,13 +77,55 @@ export default function App() {
   const [geminiConfigured, setGeminiConfigured] = useState(false);
   const [modelName, setModelName] = useState('gemini-3.8-flash');
 
-  // Fetch API status on mount
+  // Fetch API status and load Puter.js serverless KV gesture rules on mount
   useEffect(() => {
     fetchConfigStatus().then(status => {
       setGeminiConfigured(status.geminiConfigured);
       setModelName(status.model);
     });
+
+    loadUserGestureRules().then(rules => {
+      if (rules) {
+        setSettings(prev => ({
+          ...prev,
+          gesture_trigger_protocol: rules,
+          microGestureType: rules.mode === 'interaction' && (rules.action === 'double-click' || rules.action === 'double-tap')
+            ? 'double-tap'
+            : 'long-press',
+        }));
+      }
+    });
   }, []);
+
+  // Actively poll for incoming chat requests addressed to current user's real username or email
+  useEffect(() => {
+    if (authProfile !== 'secure' && authProfile !== 'standard' && authProfile !== 'locked') return;
+
+    const currentUsername = userProfile?.username || 'operator';
+    const currentEmail = userProfile?.email || '';
+
+    const checkPendingRequests = async () => {
+      try {
+        const res = await fetch(`/api/chat-requests/pending?user=${encodeURIComponent(currentUsername)}&email=${encodeURIComponent(currentEmail)}`);
+        const data = await res.json();
+        if (data.requests && Array.isArray(data.requests) && data.requests.length > 0) {
+          // Find the first pending request not created by ourselves
+          const incoming = data.requests.find((r: ChatRequest) => 
+            r.fromRealUsername.toLowerCase() !== currentUsername.toLowerCase()
+          );
+          if (incoming) {
+            setPendingIncomingRequest(incoming);
+          }
+        }
+      } catch (err) {
+        // Silently handle transient errors
+      }
+    };
+
+    checkPendingRequests();
+    const interval = setInterval(checkPendingRequests, 3000);
+    return () => clearInterval(interval);
+  }, [authProfile, userProfile]);
 
   /**
    * Complete memory wipe of true message variables from temporary runtime cache (RAM)
@@ -118,20 +166,32 @@ export default function App() {
     setAuthProfile('locked');
   };
 
-  // Add Contact inside Secure Enclave
-  const handleAddEnclaveContact = (contactData: { name: string; behavioralInstructions: string; sampleStyle: string }) => {
+  /**
+   * Add Contact & Start Conversation
+   * Accepts recipient's real username or email to route the message,
+   * but strictly conceals it by assigning a chosen Fake Username and Masked Persona.
+   */
+  const handleAddEnclaveContact = async (contactData: { 
+    recipientIdentifier: string;
+    name: string; 
+    behavioralInstructions: string; 
+    sampleStyle: string 
+  }) => {
     const newPersona: PersonaConfig = {
-      displayName: contactData.name,
-      relationship: 'Active contact',
+      displayName: contactData.name, // The FAKE USERNAME / DISPLAY NAME
+      relationship: 'Covered Contact',
       traits: contactData.behavioralInstructions,
-      location: 'Relay network',
+      location: 'Relay Network',
       writingStyle: contactData.sampleStyle,
-      backgroundDossier: contactData.behavioralInstructions,
+      backgroundDossier: `Cover Profile: ${contactData.behavioralInstructions}`,
     };
 
+    const threadId = `sec-th-${Date.now()}`;
     const newThread: ChatThread = {
-      id: `sec-th-${Date.now()}`,
-      contactName: contactData.name,
+      id: threadId,
+      contactName: contactData.name, // Strictly the FAKE USERNAME (displayed in UI)
+      recipientIdentifier: contactData.recipientIdentifier, // Kept strictly internal, NEVER displayed
+      senderIdentifier: userProfile?.username || 'operator',
       avatarSeed: contactData.name.toLowerCase().replace(/[^a-z0-9]/g, '') || 'contact',
       roleOrBio: contactData.behavioralInstructions,
       lastMessage: 'Steganographic session initialized',
@@ -145,6 +205,105 @@ export default function App() {
 
     setThreads(prev => [newThread, ...prev]);
     setSelectedChatId(newThread.id);
+
+    // Send the chat request to server so recipient can be notified and prompted to configure their masking profile
+    try {
+      await fetch('/api/chat-requests/send', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          fromRealUsername: userProfile?.username || 'operator',
+          fromRealEmail: userProfile?.email || '',
+          toIdentifier: contactData.recipientIdentifier,
+          senderFakeName: contactData.name,
+          senderTone: contactData.behavioralInstructions,
+          senderSample: contactData.sampleStyle,
+          initialCoverText: contactData.sampleStyle || 'Hey! Let me know when you are free.',
+          initialSecretPayload: 'Secure steganographic session established.',
+        }),
+      });
+    } catch (e) {
+      console.warn('Failed to dispatch request to recipient:', e);
+    }
+  };
+
+  /**
+   * Recipient accepts incoming chat request:
+   * Sets up their own cover profile, fake username, and tone.
+   * After this step, the sender's real username is COMPLETELY HIDDEN and never displayed.
+   */
+  const handleAcceptIncomingRequest = async (
+    request: ChatRequest,
+    maskingConfig: { fakeUsername: string; tone: string; sampleStyle: string }
+  ) => {
+    try {
+      await fetch('/api/chat-requests/accept', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          requestId: request.id,
+          recipientFakeName: maskingConfig.fakeUsername,
+          recipientTone: maskingConfig.tone,
+          recipientSample: maskingConfig.sampleStyle,
+        }),
+      });
+    } catch (err) {
+      console.warn('Failed to accept chat request on server:', err);
+    }
+
+    const threadId = request.id;
+    const newPersona: PersonaConfig = {
+      displayName: maskingConfig.fakeUsername, // The FAKE USERNAME chosen by recipient!
+      relationship: 'Covered Contact',
+      traits: maskingConfig.tone,
+      location: 'Relay Network',
+      writingStyle: maskingConfig.sampleStyle,
+      backgroundDossier: `Cover Profile: ${maskingConfig.tone}`,
+    };
+
+    const newThread: ChatThread = {
+      id: threadId,
+      contactName: maskingConfig.fakeUsername, // Real username is scrubbed; only Fake Username displayed!
+      recipientIdentifier: request.fromRealUsername, // Kept internal for routing, NEVER displayed
+      senderIdentifier: userProfile?.username || 'operator',
+      connectedRequestId: request.id,
+      avatarSeed: maskingConfig.fakeUsername.toLowerCase().replace(/[^a-z0-9]/g, '') || 'contact',
+      roleOrBio: maskingConfig.tone,
+      lastMessage: request.initialCoverText || 'Covered session linked',
+      lastTimestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      unreadCount: 0,
+      isSteganoTarget: true,
+      decoyMessages: [],
+      category: 'direct',
+      persona: newPersona,
+    };
+
+    setThreads(prev => {
+      const withoutExisting = prev.filter(t => t.id !== threadId);
+      return [newThread, ...withoutExisting];
+    });
+
+    if (request.initialCoverText) {
+      const initMsg: SecretMessage = {
+        id: `msg-${Date.now()}`,
+        chatId: threadId,
+        sender: 'contact',
+        coverText: request.initialCoverText,
+        truePayload: request.initialPayload || 'Initial handshake transmission verified.',
+        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        status: 'delivered',
+        urgencyLevel: 'medium',
+        isMasked: true,
+      };
+      setSecretMessages(prev => [...prev, initMsg]);
+    }
+
+    setSelectedChatId(threadId);
+    setPendingIncomingRequest(null);
+  };
+
+  const handleDeclineIncomingRequest = (request: ChatRequest) => {
+    setPendingIncomingRequest(null);
   };
 
   // Update Permanent Partition Traits in settings
@@ -188,7 +347,7 @@ export default function App() {
   };
 
   // Secure Message Handler (Real Messaging Board in Enclave)
-  const handleSendSecretMessage = (newMsg: SecretMessage) => {
+  const handleSendSecretMessage = async (newMsg: SecretMessage) => {
     setSecretMessages(prev => [...prev, newMsg]);
     setThreads(prev => prev.map(t => {
       if (t.id === newMsg.chatId) {
@@ -200,6 +359,58 @@ export default function App() {
       }
       return t;
     }));
+
+    // Broadcast through sync bus
+    try {
+      await fetch('/api/sync/message', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: newMsg.id,
+          chatId: newMsg.chatId,
+          sender: 'user',
+          coverText: newMsg.coverText,
+          secretPayload: newMsg.truePayload,
+          timestamp: newMsg.timestamp,
+        }),
+      });
+    } catch {}
+
+    // Simulated responsive persona reply for realistic end-to-end testing
+    const activeThread = threads.find(t => t.id === newMsg.chatId);
+    if (activeThread && activeThread.persona) {
+      const targetPersona = activeThread.persona;
+      setTimeout(async () => {
+        try {
+          const coverRes = await generateSteganoCover(
+            `Reply naturally to: "${newMsg.truePayload}"`,
+            targetPersona
+          );
+          const replyMsg: SecretMessage = {
+            id: `reply-${Date.now()}`,
+            chatId: newMsg.chatId,
+            sender: 'contact',
+            coverText: coverRes.coverText,
+            truePayload: `Acknowledged: "${newMsg.truePayload}". Secure link maintained.`,
+            timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+            status: 'delivered',
+            urgencyLevel: 'medium',
+            isMasked: true,
+          };
+          setSecretMessages(prev => [...prev, replyMsg]);
+          setThreads(prev => prev.map(t => {
+            if (t.id === newMsg.chatId) {
+              return {
+                ...t,
+                lastMessage: replyMsg.coverText,
+                lastTimestamp: replyMsg.timestamp,
+              };
+            }
+            return t;
+          }));
+        } catch {}
+      }, 2500);
+    }
   };
 
   const handleSendDecoyMessage = (text: string) => {
@@ -356,6 +567,15 @@ export default function App() {
         geminiConfigured={geminiConfigured}
         model={modelName}
       />
+
+      {/* Incoming Secure Connection Request & Masking Setup Modal */}
+      {pendingIncomingRequest && (
+        <IncomingChatRequestModal
+          request={pendingIncomingRequest}
+          onAccept={handleAcceptIncomingRequest}
+          onDecline={handleDeclineIncomingRequest}
+        />
+      )}
     </div>
   );
 }

@@ -111,6 +111,10 @@ export const LockScreen: React.FC<LockScreenProps> = ({
       }
 
       if (data.matchedPartition) {
+        if (data.user) {
+          onUpdateUserProfile?.(data.user);
+          localStorage.setItem('mchat_user_profile', JSON.stringify(data.user));
+        }
         setRoutedPartition(
           data.matchedPartition === 'decoy' 
             ? 'Decoy Partition' 

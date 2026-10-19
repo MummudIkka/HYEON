@@ -27,6 +27,12 @@ export const DEFAULT_SETTINGS: ProtocolSettings = {
     securePin: '0429',   // Secure partition: real-time encrypted enclave with steganographic masking
   },
   primaryPin: '0429',
+  gesture_trigger_protocol: {
+    rawInputString: 'Hold message for 1.5s',
+    mode: 'interaction',
+    action: 'long-press',
+    summaryDescription: 'Long-press hold on dark message container (1.5s)',
+  },
 };
 
 // ==========================================

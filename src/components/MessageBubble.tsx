@@ -1,16 +1,19 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Timer, EyeOff, CheckCheck, Play, Pause, Volume2, Smile, Heart, ThumbsUp } from 'lucide-react';
-import { SecretMessage } from '../types';
+import { SecretMessage, GestureTriggerProtocol } from '../types';
 
 interface MessageBubbleProps {
   message: SecretMessage;
-  isUnlocked: boolean; // if false, only mundane layer is ever visible
+  isUnlocked: boolean; // if false, only mundane layer is ever visible unless trigger bypassed
   ttlSeconds: number; // 5 to 10 seconds
   microGestureType: 'long-press' | 'double-tap';
   longPressDurationMs?: number; // 1500ms
   contactName?: string;
   onPanicSnap?: () => void;
   onToggleReaction?: (messageId: string, emoji: string) => void;
+  gestureProtocol?: GestureTriggerProtocol;
+  onEmojiSequenceTap?: (messageId: string, emoji: string) => void;
+  externalRevealed?: boolean;
 }
 
 export const MessageBubble: React.FC<MessageBubbleProps> = ({
@@ -22,6 +25,9 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
   contactName = 'Contact',
   onPanicSnap,
   onToggleReaction,
+  gestureProtocol,
+  onEmojiSequenceTap,
+  externalRevealed = false,
 }) => {
   const [isRevealed, setIsRevealed] = useState(false);
   const [remainingTtl, setRemainingTtl] = useState(ttlSeconds);
@@ -42,6 +48,8 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
   const isUser = message.sender === 'user';
   // If isMasked is explicitly false, this message was routed unmasked
   const isUnmasked = message.isMasked === false;
+  // True if locally revealed or externally revealed via codeword / multi-emoji trigger
+  const isDisplayingRevealed = isRevealed || externalRevealed;
 
   // Strict Ephemeral TTL Countdown loop
   useEffect(() => {
@@ -86,11 +94,17 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
     };
   }, []);
 
+  // Determine effective gesture mode & action
+  const effectiveMode = gestureProtocol?.mode || 'interaction';
+  const effectiveAction = effectiveMode === 'interaction' 
+    ? (gestureProtocol?.action || microGestureType)
+    : microGestureType;
+
   // Long Press Micro-Gesture Handlers (1.5 seconds)
   const handlePointerDown = () => {
-    if (!isUnlocked || isRevealed || isUnmasked) return;
+    if (isDisplayingRevealed || isUnmasked) return;
 
-    if (microGestureType === 'long-press') {
+    if (effectiveMode === 'interaction' && effectiveAction === 'long-press') {
       setIsCharging(true);
       startTimeRef.current = Date.now();
 
@@ -113,19 +127,19 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
   };
 
   const handlePointerUp = () => {
-    if (isRevealed || isUnmasked) return;
+    if (isDisplayingRevealed || isUnmasked) return;
     setIsCharging(false);
     setChargeProgress(0);
     if (pressTimerRef.current) clearTimeout(pressTimerRef.current);
     if (chargeIntervalRef.current) clearInterval(chargeIntervalRef.current);
   };
 
-  // Double-Tap Micro-Gesture Handler
+  // Double-Tap / Double-Click Micro-Gesture Handler
   const handlePointerClick = () => {
-    if (!isUnlocked || isUnmasked) return;
-    if (microGestureType === 'double-tap') {
+    if (isDisplayingRevealed || isUnmasked) return;
+    if (effectiveMode === 'interaction' && (effectiveAction === 'double-tap' || effectiveAction === 'double-click')) {
       const now = Date.now();
-      const DOUBLE_TAP_DELAY = 320;
+      const DOUBLE_TAP_DELAY = 380;
       if (now - lastTapRef.current < DOUBLE_TAP_DELAY) {
         setIsRevealed(true);
         if ('vibrate' in navigator) {
@@ -186,7 +200,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
         className={`relative max-w-[88%] sm:max-w-[75%] rounded-2xl p-4 transition-all duration-300 ${
           isUnmasked ? 'cursor-default' : 'cursor-pointer'
         } overflow-hidden ${
-          isRevealed
+          isDisplayingRevealed
             ? 'bg-[#180e14] border border-rose-500/50 shadow-[0_0_20px_rgba(244,63,94,0.15)] scale-[1.01]'
             : isUser
             ? 'bg-[#121622] border border-[#212738] hover:border-cyan-500/30 text-slate-100 shadow-md'
@@ -194,7 +208,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
         }`}
       >
         {/* Long-Press Linear Charging Indicator Bar */}
-        {isCharging && !isRevealed && !isUnmasked && (
+        {isCharging && !isDisplayingRevealed && !isUnmasked && (
           <div className="absolute inset-0 bg-cyan-500/10 pointer-events-none flex flex-col justify-end">
             <div 
               className="h-1 bg-gradient-to-r from-cyan-400 to-blue-500 transition-all duration-75"
@@ -204,7 +218,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
         )}
 
         {/* Revealed State: Clean Minimal Countdown Banner */}
-        {isRevealed && (
+        {isDisplayingRevealed && (
           <div className="flex items-center justify-between pb-2 mb-2 border-b border-rose-500/20">
             <div className="flex items-center gap-1.5 text-xs text-rose-300 font-medium">
               <span>Decrypted payload</span>
@@ -238,7 +252,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
                 <CheckCheck className="w-3 h-3 text-zinc-400" />
               </div>
             </div>
-          ) : isRevealed ? (
+          ) : isDisplayingRevealed ? (
             /* Case 2: Revealed True Payload View (Secret Payload) */
             <div className="space-y-2">
               {message.audioPayload?.audioUrl && (
@@ -315,6 +329,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
                   onClick={(e) => {
                     e.stopPropagation();
                     onToggleReaction?.(message.id, emoji);
+                    onEmojiSequenceTap?.(message.id, emoji);
                   }}
                   className="px-2 py-0.5 rounded-full bg-[#182030]/90 hover:bg-[#202b40] border border-[#2b374e] text-xs flex items-center gap-1 shadow-sm transition-transform active:scale-95"
                   title="Toggle reaction"
@@ -350,6 +365,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
                       type="button"
                       onClick={() => {
                         onToggleReaction?.(message.id, emoji);
+                        onEmojiSequenceTap?.(message.id, emoji);
                         setShowReactionPicker(false);
                       }}
                       className="w-7 h-7 rounded-full hover:bg-white/10 flex items-center justify-center text-sm transition-transform hover:scale-125"
@@ -369,6 +385,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
               onClick={(e) => {
                 e.stopPropagation();
                 onToggleReaction?.(message.id, '❤️');
+                onEmojiSequenceTap?.(message.id, '❤️');
               }}
               className="p-1 text-zinc-500 hover:text-rose-400 transition-colors"
               title="React ❤️"
@@ -380,6 +397,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
               onClick={(e) => {
                 e.stopPropagation();
                 onToggleReaction?.(message.id, '👍');
+                onEmojiSequenceTap?.(message.id, '👍');
               }}
               className="p-1 text-zinc-500 hover:text-cyan-400 transition-colors"
               title="React 👍"

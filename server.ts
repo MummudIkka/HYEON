@@ -377,6 +377,121 @@ app.get('/api/sync/messages', (req: Request, res: Response) => {
 });
 
 // ==========================================
+// CHAT REQUESTS & MASKED CONNECTION STORE
+// Handles private routing by real username/email while keeping identities
+// completely masked in all subsequent active chat UI views
+// ==========================================
+interface ChatRequestRecord {
+  id: string;
+  fromRealUsername: string; // Real username: shown ONLY during incoming invitation alert
+  fromRealEmail?: string;
+  toIdentifier: string; // Target user's real username or email used for routing
+  senderFakeName?: string; // Masked fake username chosen by sender
+  senderTone?: string;
+  senderSample?: string;
+  initialCoverText: string;
+  initialSecretPayload?: string;
+  status: 'pending' | 'accepted' | 'declined';
+  createdAt: string;
+  recipientFakeName?: string; // Masked fake username chosen by recipient
+  recipientTone?: string;
+  recipientSample?: string;
+}
+
+const chatRequestsStore: ChatRequestRecord[] = [];
+
+// Send incoming chat request to a recipient's real username or email
+app.post('/api/chat-requests/send', (req: Request, res: Response) => {
+  const { 
+    fromRealUsername, 
+    fromRealEmail, 
+    toIdentifier, 
+    senderFakeName, 
+    senderTone, 
+    senderSample,
+    initialCoverText,
+    initialSecretPayload 
+  } = req.body;
+
+  if (!fromRealUsername || !toIdentifier) {
+    res.status(400).json({ error: 'Sender username and recipient identifier are required' });
+    return;
+  }
+
+  const newRequest: ChatRequestRecord = {
+    id: `req-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+    fromRealUsername: fromRealUsername.trim(),
+    fromRealEmail: (fromRealEmail || '').trim(),
+    toIdentifier: toIdentifier.trim().toLowerCase(),
+    senderFakeName: (senderFakeName || 'Unknown Contact').trim(),
+    senderTone: senderTone || 'Casual peer, friendly everyday banter',
+    senderSample: senderSample || 'Hey! Let me know when you are free.',
+    initialCoverText: initialCoverText || 'Hey! Are you around right now?',
+    initialSecretPayload: initialSecretPayload || '',
+    status: 'pending',
+    createdAt: new Date().toISOString(),
+  };
+
+  chatRequestsStore.push(newRequest);
+  res.json({ success: true, request: newRequest });
+});
+
+// Check for pending incoming requests for a user
+app.get('/api/chat-requests/pending', (req: Request, res: Response) => {
+  const user = (((req.query.user as string) || (req.query.username as string) || '')).trim().toLowerCase();
+  const email = ((req.query.email as string) || '').trim().toLowerCase();
+
+  if (!user && !email) {
+    res.json({ requests: [] });
+    return;
+  }
+
+  const pending = chatRequestsStore.filter(r => 
+    r.status === 'pending' && 
+    (r.toIdentifier === user || (email && r.toIdentifier === email))
+  );
+
+  res.json({ requests: pending });
+});
+
+// Recipient accepts incoming request and configures their own cover profile / fake username
+app.post('/api/chat-requests/accept', (req: Request, res: Response) => {
+  const { requestId, recipientFakeName, recipientTone, recipientSample } = req.body;
+  
+  const reqRecord = chatRequestsStore.find(r => r.id === requestId);
+  if (!reqRecord) {
+    res.status(404).json({ error: 'Chat request not found' });
+    return;
+  }
+
+  reqRecord.status = 'accepted';
+  reqRecord.recipientFakeName = (recipientFakeName || 'New Contact').trim();
+  reqRecord.recipientTone = recipientTone || 'Casual friend, sports and coffee';
+  reqRecord.recipientSample = recipientSample || 'Sounds good! See you soon.';
+
+  res.json({ 
+    success: true, 
+    request: reqRecord,
+    message: 'Chat request accepted and masking profile applied' 
+  });
+});
+
+// Query all requests for active sessions
+app.get('/api/chat-requests/all', (req: Request, res: Response) => {
+  res.json({ requests: chatRequestsStore });
+});
+
+// List all registered users (usernames & emails) for contact discovery
+app.get('/api/subs/list', (req: Request, res: Response) => {
+  res.json({
+    users: subsStore.map(u => ({
+      username: u.username,
+      email: u.email,
+    }))
+  });
+});
+
+// ==========================================
 // PERSISTENT USER & 'SUBS' INFRASTRUCTURE
 // ==========================================
 interface SubUser {
