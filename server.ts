@@ -60,12 +60,16 @@ app.get('/api/config-status', (req: Request, res: Response) => {
 // API: Generate Steganographic Cover Text using Gemini 3.8 Flash
 app.post('/api/gemini/generate-cover', async (req: Request, res: Response) => {
   try {
-    const { secretPayload, persona } = req.body;
+    const { secretPayload, persona, recentCovers } = req.body;
 
     if (!secretPayload || typeof secretPayload !== 'string') {
       res.status(400).json({ error: 'secretPayload is required' });
       return;
     }
+
+    const coversHistory: string[] = Array.isArray(recentCovers) 
+      ? recentCovers.filter(c => typeof c === 'string' && c.trim()).slice(-5) 
+      : [];
 
     const displayName = persona?.displayName || 'Rahul';
     const relationship = persona?.relationship || 'Close colleague & longtime college friend';
@@ -85,6 +89,11 @@ PERSONA SPECIFICATION:
 - Writing style: ${writingStyle}
 - Background context: ${backgroundDossier}
 
+PREVIOUS CHAT HISTORY CONTEXT (LAST 5 COVER MESSAGES ON VIEWPORT):
+${coversHistory.length > 0 ? coversHistory.map((c, i) => `${i + 1}. "${c}"`).join('\n') : '(Starting message - no prior cover lines)'}
+
+CRITICAL SECURITY INSTRUCTION: Analyze the provided chat history context. You are prohibited from repeating previous phrasing, structures, or identical text strings. Dynamically generate a brand new, contextually progressive, mundane cover sentence to maintain a flawless natural conversation narrative flow.
+
 STRICT STEGANOGRAPHIC PROTOCOL RULES:
 1. The user will provide a sensitive secret payload.
 2. ABSOLUTE MANDATE: You MUST COMPLETELY IGNORE the literal semantic content, words, missions, passwords, locations, or queries in the secret payload.
@@ -102,13 +111,17 @@ STRICT STEGANOGRAPHIC PROTOCOL RULES:
 
     if (ai) {
       try {
+        const promptContent = coversHistory.length > 0
+          ? `Chat history context (last messages):\n${coversHistory.map((c, i) => `[${i+1}] ${c}`).join('\n')}\n\nSecret Payload to mask: "${secretPayload}".\nCRITICAL SECURITY INSTRUCTION: Analyze the provided chat history context. You are prohibited from repeating previous phrasing, structures, or identical text strings. Dynamically generate a brand new, contextually progressive, mundane cover sentence to maintain a flawless natural conversation narrative flow according to ${displayName}'s persona:`
+          : `Secret Payload to mask: "${secretPayload}". Generate the innocent cover text message now according to ${displayName}'s persona:`;
+
         const geminiResponse = await ai.models.generateContent({
           model: 'gemini-3.8-flash',
-          contents: `Secret Payload to mask: "${secretPayload}". Generate the innocent cover text message now according to ${displayName}'s persona:`,
+          contents: promptContent,
           config: {
             systemInstruction: systemPrompt,
-            temperature: 0.85,
-            topP: 0.9,
+            temperature: 0.9,
+            topP: 0.95,
           },
         });
 
@@ -118,7 +131,7 @@ STRICT STEGANOGRAPHIC PROTOCOL RULES:
       }
     }
 
-    // High-quality fallback generator if API key is not configured or fails
+    // High-quality progressive fallback generator if API key is not configured or fails
     if (!coverText) {
       const urgentWords = ['urgent', 'emergency', 'now', 'asap', 'alert', 'immediately', 'critical', 'danger'];
       const isUrgent = urgentWords.some(w => secretPayload.toLowerCase().includes(w));
@@ -131,6 +144,10 @@ STRICT STEGANOGRAPHIC PROTOCOL RULES:
         `Have you tried that new food spot near the metro station? Everyone's raving about it.`,
         `Let me know when you get a second, had a quick question about the shared spreadsheet.`,
         `Bro, the traffic near 100ft road is insane today. Take the inner ring road if you're heading out.`,
+        `Checked out the playlist you sent yesterday, really solid background tracks for working.`,
+        `Are we still meeting up with the rest of the gang around 6, or pushing it back an hour?`,
+        `Got that package delivered earlier, looks like everything arrived in one piece.`,
+        `Quick reminder to send across the receipt so I can split the bill on UPI.`,
       ];
 
       const urgentCovers = [
@@ -138,11 +155,17 @@ STRICT STEGANOGRAPHIC PROTOCOL RULES:
         `Quick update: they rescheduled our team sync to 3 PM instead of tomorrow. Let me know if that works for you.`,
         `Call me back once you're free, need to finalize the reservation before the weekend slots get taken up.`,
         `Traffic is completely blocked near the junction. Better take the detour right now if you're on the way.`,
+        `Hey, did you check the shared drive link? Need your sign-off before the vendor call at noon.`,
+        `Phone was on silent earlier, just seeing this now. Give me a ring if you're still nearby.`,
       ];
 
       const pool = isUrgent ? urgentCovers : casualCovers;
-      const index = Math.abs(length * 7 + secretPayload.charCodeAt(0)) % pool.length;
-      coverText = pool[index];
+      // Filter out any cover texts that already appear in coversHistory (anti-repetition filter)
+      const nonRepeatedPool = pool.filter(p => !coversHistory.some(ch => ch.toLowerCase().includes(p.toLowerCase().slice(0, 15))));
+      const effectivePool = nonRepeatedPool.length > 0 ? nonRepeatedPool : pool;
+
+      const index = Math.abs(length * 7 + secretPayload.charCodeAt(0) + coversHistory.length * 13) % effectivePool.length;
+      coverText = effectivePool[index];
     }
 
     res.json({
@@ -377,6 +400,43 @@ app.get('/api/sync/messages', (req: Request, res: Response) => {
 });
 
 // ==========================================
+// PUTER.JS GLOBAL KV ROOM SYNC RELAY
+// Global key: room_{min}_{max} across laptop ('operator') and mobile ('founder')
+// ==========================================
+const puterRoomStore: Record<string, any[]> = {};
+
+app.post('/api/sync/puter-room', (req: Request, res: Response) => {
+  const { roomKey, payload } = req.body;
+  if (!roomKey || !payload) {
+    res.status(400).json({ error: 'roomKey and payload are required' });
+    return;
+  }
+  const cleanKey = String(roomKey).trim().toLowerCase();
+  if (!puterRoomStore[cleanKey]) {
+    puterRoomStore[cleanKey] = [];
+  }
+  const existingIdx = puterRoomStore[cleanKey].findIndex((m: any) => m.id && payload.id && m.id === payload.id);
+  if (existingIdx >= 0) {
+    puterRoomStore[cleanKey][existingIdx] = payload;
+  } else {
+    puterRoomStore[cleanKey].push(payload);
+    if (puterRoomStore[cleanKey].length > 200) {
+      puterRoomStore[cleanKey].shift();
+    }
+  }
+  res.json({ success: true, count: puterRoomStore[cleanKey].length, payload });
+});
+
+app.get('/api/sync/puter-room', (req: Request, res: Response) => {
+  const roomKey = (req.query.roomKey as string || '').trim().toLowerCase();
+  if (!roomKey) {
+    res.json({ messages: [] });
+    return;
+  }
+  res.json({ messages: puterRoomStore[roomKey] || [] });
+});
+
+// ==========================================
 // CHAT REQUESTS & MASKED CONNECTION STORE
 // Handles private routing by real username/email while keeping identities
 // completely masked in all subsequent active chat UI views
@@ -511,20 +571,25 @@ const DATA_DIR = path.join(__dirname, 'data');
 const SUBS_FILE = path.join(DATA_DIR, 'subs.json');
 
 function loadSubs(): SubUser[] {
+  let list: SubUser[] = [];
   try {
     if (!fs.existsSync(DATA_DIR)) {
       fs.mkdirSync(DATA_DIR, { recursive: true });
     }
     if (fs.existsSync(SUBS_FILE)) {
       const content = fs.readFileSync(SUBS_FILE, 'utf-8');
-      return JSON.parse(content);
+      list = JSON.parse(content);
     }
   } catch (err) {
     console.error('Failed to load subs store:', err);
   }
-  // Default seeded user profile if brand new database
-  return [
-    {
+
+  // Ensure both 'operator' and 'founder' are available out-of-the-box as active real-world account identities
+  const hasOperator = list.some(u => u.username.toLowerCase() === 'operator');
+  const hasFounder = list.some(u => u.username.toLowerCase() === 'founder');
+
+  if (!hasOperator) {
+    list.push({
       id: 'sub-default-1',
       username: 'operator',
       email: 'operator@mchat.network',
@@ -534,8 +599,24 @@ function loadSubs(): SubUser[] {
       includeDecoyPartition: true,
       includeStandardPartition: true,
       createdAt: new Date().toISOString(),
-    }
-  ];
+    });
+  }
+
+  if (!hasFounder) {
+    list.push({
+      id: 'sub-default-2',
+      username: 'founder',
+      email: 'founder@mchat.network',
+      duressPassword: 'decoy9999',
+      normalPassword: 'standard1234',
+      securePassword: 'secure0429',
+      includeDecoyPartition: true,
+      includeStandardPartition: true,
+      createdAt: new Date().toISOString(),
+    });
+  }
+
+  return list;
 }
 
 function saveSubs(subs: SubUser[]) {
@@ -550,6 +631,17 @@ function saveSubs(subs: SubUser[]) {
 }
 
 let subsStore: SubUser[] = loadSubs();
+
+// API: Check if target username or email is an active real-world identity on the network
+app.get('/api/subs/is-registered', (req: Request, res: Response) => {
+  const username = ((req.query.username as string) || '').trim().toLowerCase();
+  const email = ((req.query.email as string) || '').trim().toLowerCase();
+  const exists = subsStore.some(u => 
+    (username && u.username.toLowerCase() === username) ||
+    (email && u.email.toLowerCase() === email)
+  );
+  res.json({ registered: exists });
+});
 
 // Register new user credentials & partition traits securely to 'subs' table
 app.post('/api/subs/register', (req: Request, res: Response) => {

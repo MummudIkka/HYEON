@@ -25,7 +25,12 @@ import {
   UserProfile 
 } from './types';
 import { fetchConfigStatus, generateSteganoCover } from './services/geminiService';
-import { loadUserGestureRules } from './services/puterService';
+import { 
+  loadUserGestureRules, 
+  sendPuterRoomMessage, 
+  subscribePuterRoom, 
+  isRealWorldNetworkUser 
+} from './services/puterService';
 import { enclaveMemoryManager } from './utils/enclaveMemoryManager';
 import { ShieldCheck, Lock } from 'lucide-react';
 
@@ -54,9 +59,9 @@ export default function App() {
   const [settings, setSettings] = useState<ProtocolSettings>(DEFAULT_SETTINGS);
   const [persona, setPersona] = useState<PersonaConfig>(DEFAULT_PERSONA);
 
-  // Secure Enclave Operational Chat Tables (Empty by default upon initialization)
+  // Secure Enclave Operational Chat Tables (Usual chats shown on home page, real secure chat completely blank initially)
   const [threads, setThreads] = useState<ChatThread[]>(INITIAL_CHAT_THREADS);
-  const [selectedChatId, setSelectedChatId] = useState<string>('');
+  const [selectedChatId, setSelectedChatId] = useState<string>(() => INITIAL_CHAT_THREADS.length > 0 ? INITIAL_CHAT_THREADS[0].id : '');
   const [secretMessages, setSecretMessages] = useState<SecretMessage[]>(INITIAL_SECRET_MESSAGES);
 
   // Volatile Memory Scrub Audit Tracking
@@ -126,6 +131,55 @@ export default function App() {
     const interval = setInterval(checkPendingRequests, 3000);
     return () => clearInterval(interval);
   }, [authProfile, userProfile]);
+
+  // Active Puter.js Global Room Listener: Real-time multi-device sync between 'operator' and 'founder'
+  useEffect(() => {
+    if (authProfile !== 'secure') return;
+    const currentUsername = userProfile?.username || 'operator';
+    const activeThread = threads.find(t => t.id === selectedChatId) || (threads.length > 0 ? threads[0] : null);
+    const targetRecipient = activeThread?.recipientIdentifier || activeThread?.contactName;
+    if (!targetRecipient) return;
+
+    const cleanup = subscribePuterRoom(currentUsername, targetRecipient, (incoming) => {
+      // Trigger instant UI rendering update on the receiving device synchronously without manual refresh
+      if (incoming.sender.toLowerCase() !== currentUsername.toLowerCase() && incoming.partition === 'secure') {
+        const incomingMsg: SecretMessage = {
+          id: incoming.id,
+          chatId: activeThread ? activeThread.id : 'incoming-thread',
+          sender: 'contact',
+          coverText: incoming.coverText || incoming.text || 'Message received',
+          truePayload: incoming.truePayload || incoming.text || '',
+          timestamp: incoming.timestamp || new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+          status: 'delivered',
+          urgencyLevel: 'medium',
+          isMasked: true,
+          reactions: [],
+        };
+
+        setSecretMessages(prev => {
+          if (prev.some(m => m.id === incomingMsg.id)) return prev;
+          return [...prev, incomingMsg];
+        });
+
+        if (activeThread) {
+          setThreads(prev => prev.map(t => {
+            if (t.id === activeThread.id) {
+              return {
+                ...t,
+                lastMessage: incomingMsg.coverText,
+                lastTimestamp: incomingMsg.timestamp,
+              };
+            }
+            return t;
+          }));
+        }
+      }
+    });
+
+    return () => {
+      cleanup();
+    };
+  }, [authProfile, userProfile, selectedChatId, threads]);
 
   /**
    * Complete memory wipe of true message variables from temporary runtime cache (RAM)
@@ -360,7 +414,27 @@ export default function App() {
       return t;
     }));
 
-    // Broadcast through sync bus
+    const activeThread = threads.find(t => t.id === newMsg.chatId);
+    const currentUsername = userProfile?.username || 'operator';
+    const targetRecipient = (activeThread?.recipientIdentifier || activeThread?.contactName || '').trim();
+
+    // 2. Enforce Strict Cross-Device Syncing Over Puter.js:
+    // Format the cloud data sync path string to explicitly map out both active session participants dynamically:
+    // puter.kv.set('room_' + Math.min(sender, receiver) + '_' + Math.max(sender, receiver), messagePayloadObject)
+    if (targetRecipient) {
+      await sendPuterRoomMessage(currentUsername, targetRecipient, {
+        id: newMsg.id,
+        chatId: newMsg.chatId,
+        sender: currentUsername,
+        receiver: targetRecipient,
+        coverText: newMsg.coverText,
+        truePayload: newMsg.truePayload,
+        timestamp: newMsg.timestamp,
+        partition: 'secure',
+      });
+    }
+
+    // Broadcast through sync bus as network fallback
     try {
       await fetch('/api/sync/message', {
         method: 'POST',
@@ -368,7 +442,7 @@ export default function App() {
         body: JSON.stringify({
           id: newMsg.id,
           chatId: newMsg.chatId,
-          sender: 'user',
+          sender: currentUsername,
           coverText: newMsg.coverText,
           secretPayload: newMsg.truePayload,
           timestamp: newMsg.timestamp,
@@ -376,15 +450,25 @@ export default function App() {
       });
     } catch {}
 
-    // Simulated responsive persona reply for realistic end-to-end testing
-    const activeThread = threads.find(t => t.id === newMsg.chatId);
-    if (activeThread && activeThread.persona) {
+    // 1. Eliminate LLM Interception in Secure Chat:
+    // Locate the text transmission handler within the Secure Chat Enclave. Implement a strict validation check on the targeted recipient's 'username' state parameter.
+    // If the entered username matches an active real-world account identity on the serverless network (e.g., target user 'founder'), completely block the background LLM engine from responding or generating counter-chat rows locally. The interface must strictly route the encrypted transmission to the network, functioning exclusively as a real-person communications channel.
+    const isRealAccount = await isRealWorldNetworkUser(targetRecipient);
+    if (isRealAccount) {
+      console.log(`[Secure Enclave] Active real-world account identity '${targetRecipient}' verified. Background LLM counter-chat completely blocked. Operating strictly as real-person communication channel.`);
+      return;
+    }
+
+    // Simulated responsive persona reply for standalone mock personas when NOT chatting with a real network user
+    if (activeThread && activeThread.persona && !activeThread.recipientIdentifier) {
       const targetPersona = activeThread.persona;
+      const recentCovers = secretMessages.map(m => m.coverText).slice(-5);
       setTimeout(async () => {
         try {
           const coverRes = await generateSteganoCover(
             `Reply naturally to: "${newMsg.truePayload}"`,
-            targetPersona
+            targetPersona,
+            recentCovers
           );
           const replyMsg: SecretMessage = {
             id: `reply-${Date.now()}`,
@@ -478,7 +562,10 @@ export default function App() {
   // ==========================================
   if (authProfile === 'standard') {
     return (
-      <StandardMessagingView onLockApp={handleLockApp} />
+      <StandardMessagingView 
+        onLockApp={handleLockApp} 
+        currentUser={userProfile?.username || 'operator'} 
+      />
     );
   }
 

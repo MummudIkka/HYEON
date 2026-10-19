@@ -33,9 +33,14 @@ export async function fetchConfigStatus(): Promise<ConfigStatus> {
 
 export async function generateSteganoCover(
   secretPayload: string,
-  persona: PersonaConfig
+  persona: PersonaConfig,
+  recentCovers?: string[]
 ): Promise<GenerateCoverResult> {
   const startTime = performance.now();
+  const coversHistory = Array.isArray(recentCovers) 
+    ? recentCovers.filter(c => typeof c === 'string' && c.trim()).slice(-5) 
+    : [];
+
   try {
     const response = await fetch('/api/gemini/generate-cover', {
       method: 'POST',
@@ -45,6 +50,7 @@ export async function generateSteganoCover(
       body: JSON.stringify({
         secretPayload,
         persona,
+        recentCovers: coversHistory,
       }),
     });
 
@@ -64,7 +70,7 @@ export async function generateSteganoCover(
     console.warn('API cover generation failed, using local in-character generator:', error);
     const latencyMs = Math.round(performance.now() - startTime);
     
-    // High-quality deterministic in-character fallback generator
+    // High-quality deterministic in-character fallback generator with anti-repetition filter
     const urgentWords = ['urgent', 'emergency', 'now', 'asap', 'alert', 'immediately', 'critical', 'danger', '22:00', 'code'];
     const isUrgent = urgentWords.some(w => secretPayload.toLowerCase().includes(w));
     
@@ -74,6 +80,8 @@ export async function generateSteganoCover(
           `Quick update: they rescheduled our team sync to 3 PM instead of tomorrow. Let me know if that works for you.`,
           `Call me back once you're free, need to finalize the table reservation before the weekend slots get taken up.`,
           `Traffic is completely blocked near the Indiranagar junction. Better take the metro right now if you're on the way.`,
+          `Hey, did you check the shared drive link? Need your sign-off before the vendor call at noon.`,
+          `Phone was on silent earlier, just seeing this now. Give me a ring if you're still nearby.`,
         ]
       : [
           `Hey, did you catch the match highlights earlier? That final over was completely wild.`,
@@ -81,11 +89,19 @@ export async function generateSteganoCover(
           `Just finished that documentation. Grabbing some chai down the road if you're around.`,
           `Have you tried that new food spot near the metro station? Everyone's raving about it.`,
           `Let me know when you get a second, had a quick question about the shared spreadsheet.`,
+          `Bro, the traffic near 100ft road is insane today. Take the inner ring road if you're heading out.`,
+          `Checked out the playlist you sent yesterday, really solid background tracks for working.`,
+          `Are we still meeting up with the rest of the gang around 6, or pushing it back an hour?`,
+          `Got that package delivered earlier, looks like everything arrived in one piece.`,
+          `Quick reminder to send across the receipt so I can split the bill on UPI.`,
         ];
 
-    const idx = Math.abs(secretPayload.length + secretPayload.charCodeAt(0)) % fallbackOptions.length;
+    const nonRepeated = fallbackOptions.filter(opt => !coversHistory.some(ch => ch.toLowerCase().includes(opt.toLowerCase().slice(0, 15))));
+    const candidateList = nonRepeated.length > 0 ? nonRepeated : fallbackOptions;
+
+    const idx = Math.abs(secretPayload.length * 7 + secretPayload.charCodeAt(0) + coversHistory.length * 13) % candidateList.length;
     return {
-      coverText: fallbackOptions[idx],
+      coverText: candidateList[idx],
       engine: 'client-heuristic-engine',
       latencyMs,
     };

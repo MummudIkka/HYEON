@@ -170,3 +170,212 @@ export async function loadUserGestureRules(): Promise<GestureTriggerProtocol | n
 
   return null;
 }
+
+// ==========================================
+// PUTER.JS GLOBAL KEY-VALUE CROSS-DEVICE ROOM SYNC
+// Dynamic Cloud Mapping: room_{min}_{max}
+// Active Global State Listener: puter.kv.onChange
+// Synchronous multi-device texting between 'operator' (laptop) and 'founder' (mobile)
+// ==========================================
+
+export interface PuterRoomMessagePayload {
+  id: string;
+  roomKey: string;
+  sender: string;
+  receiver: string;
+  chatId?: string;
+  coverText?: string;
+  truePayload?: string;
+  text?: string;
+  timestamp: string;
+  partition: 'standard' | 'secure';
+  status?: 'sent' | 'delivered' | 'read';
+}
+
+/**
+ * Formats the cloud data sync path string to explicitly map out both active session participants dynamically:
+ * 'room_' + Math.min(sender, receiver) + '_' + Math.max(sender, receiver)
+ */
+export function formatPuterRoomKey(sender: string | number, receiver: string | number): string {
+  const sStr = String(sender || '').trim().toLowerCase();
+  const rStr = String(receiver || '').trim().toLowerCase();
+
+  // If both are numeric strings or numbers
+  const n1 = Number(sStr);
+  const n2 = Number(rStr);
+  if (!isNaN(n1) && !isNaN(n2)) {
+    return 'room_' + Math.min(n1, n2) + '_' + Math.max(n1, n2);
+  }
+
+  // String comparison ensures identical bidirectional room key for participants (e.g. 'founder' and 'operator')
+  const min = sStr < rStr ? sStr : rStr;
+  const max = sStr < rStr ? rStr : sStr;
+  return 'room_' + min + '_' + max;
+}
+
+/**
+ * Submits a message payload object over Puter.js Key-Value:
+ * puter.kv.set('room_' + Math.min(sender, receiver) + '_' + Math.max(sender, receiver), messagePayloadObject)
+ */
+export async function sendPuterRoomMessage(
+  sender: string,
+  receiver: string,
+  messagePayload: Partial<PuterRoomMessagePayload>
+): Promise<void> {
+  const roomKey = formatPuterRoomKey(sender, receiver);
+  const fullPayload: PuterRoomMessagePayload = {
+    id: messagePayload.id || `msg-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
+    roomKey,
+    sender: String(sender).trim().toLowerCase(),
+    receiver: String(receiver).trim().toLowerCase(),
+    chatId: messagePayload.chatId,
+    coverText: messagePayload.coverText,
+    truePayload: messagePayload.truePayload,
+    text: messagePayload.text || messagePayload.truePayload || messagePayload.coverText,
+    timestamp: messagePayload.timestamp || new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+    partition: messagePayload.partition || 'secure',
+    status: 'delivered',
+  };
+
+  // 1. Puter.js serverless cloud KV submission
+  try {
+    const puter = (typeof window !== 'undefined' ? (window as any).puter : null);
+    if (puter && puter.kv && typeof puter.kv.set === 'function') {
+      await puter.kv.set(roomKey, fullPayload);
+    }
+  } catch (err) {
+    console.warn('[Puter.js KV] puter.kv.set warning:', err);
+  }
+
+  // 2. Local storage mirror and custom window broadcast
+  try {
+    localStorage.setItem(`puter_sync_${roomKey}`, JSON.stringify(fullPayload));
+    window.dispatchEvent(new CustomEvent('puter_room_message', { detail: { roomKey, payload: fullPayload } }));
+  } catch {}
+
+  // 3. Multi-device network relay bridge (cross-device physical sync between laptop and mobile viewports)
+  try {
+    await fetch('/api/sync/puter-room', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ roomKey, payload: fullPayload }),
+    });
+  } catch {}
+}
+
+/**
+ * Implements an active cloud global state listener (puter.kv.onChange) on this shared room key.
+ * Ensures the instant a message is sent from the laptop terminal ('operator'), the broadcast event
+ * triggers an immediate UI rendering update on the mobile viewport ('founder') synchronously without manual refreshes.
+ */
+export function subscribePuterRoom(
+  sender: string,
+  receiver: string,
+  onMessageReceived: (payload: PuterRoomMessagePayload) => void
+): () => void {
+  const roomKey = formatPuterRoomKey(sender, receiver);
+  const seenMessageIds = new Set<string>();
+
+  const handleNewPayload = (payload: any) => {
+    if (!payload || !payload.id) return;
+    if (seenMessageIds.has(payload.id)) return;
+    seenMessageIds.add(payload.id);
+    onMessageReceived(payload as PuterRoomMessagePayload);
+  };
+
+  // 1. Puter.js native cloud change listener (puter.kv.onChange)
+  let puterUnsub: any = null;
+  try {
+    const puter = (typeof window !== 'undefined' ? (window as any).puter : null);
+    if (puter && puter.kv && typeof puter.kv.onChange === 'function') {
+      puterUnsub = puter.kv.onChange(roomKey, (newValue: any) => {
+        if (newValue) {
+          handleNewPayload(newValue);
+        }
+      });
+    }
+  } catch (err) {
+    console.warn('[Puter.js KV] puter.kv.onChange setup warning:', err);
+  }
+
+  // 2. Local storage and in-tab event listeners
+  const onLocalEvent = (e: Event) => {
+    const custom = e as CustomEvent;
+    if (custom.detail && custom.detail.roomKey === roomKey) {
+      handleNewPayload(custom.detail.payload);
+    }
+  };
+
+  const onStorageChange = (e: StorageEvent) => {
+    if (e.key === `puter_sync_${roomKey}` && e.newValue) {
+      try {
+        const parsed = JSON.parse(e.newValue);
+        handleNewPayload(parsed);
+      } catch {}
+    }
+  };
+
+  window.addEventListener('puter_room_message', onLocalEvent);
+  window.addEventListener('storage', onStorageChange);
+
+  // 3. Fast serverless cloud polling relay (ensures zero-latency multi-device sync across physical devices)
+  const pollCloud = async () => {
+    // Attempt puter.kv.get
+    try {
+      const puter = (typeof window !== 'undefined' ? (window as any).puter : null);
+      if (puter && puter.kv && typeof puter.kv.get === 'function') {
+        const latest = await puter.kv.get(roomKey);
+        if (latest) {
+          handleNewPayload(latest);
+        }
+      }
+    } catch {}
+
+    // Synchronize over network relay
+    try {
+      const res = await fetch(`/api/sync/puter-room?roomKey=${encodeURIComponent(roomKey)}`);
+      if (res.ok) {
+        const data = await res.json();
+        if (data.messages && Array.isArray(data.messages)) {
+          data.messages.forEach(handleNewPayload);
+        }
+      }
+    } catch {}
+  };
+
+  // Initial fetch immediately
+  pollCloud();
+  const pollInterval = setInterval(pollCloud, 800);
+
+  // Return cleanup unmount handler
+  return () => {
+    clearInterval(pollInterval);
+    window.removeEventListener('puter_room_message', onLocalEvent);
+    window.removeEventListener('storage', onStorageChange);
+    if (typeof puterUnsub === 'function') {
+      try { puterUnsub(); } catch {}
+    }
+  };
+}
+
+/**
+ * Validates if the entered username matches an active real-world account identity on the serverless network.
+ * (e.g. target user 'founder', 'operator', or registered user in subs table)
+ */
+export async function isRealWorldNetworkUser(username: string): Promise<boolean> {
+  const clean = (username || '').trim().toLowerCase();
+  if (!clean) return false;
+  // Known active default identities
+  if (clean === 'founder' || clean === 'operator') {
+    return true;
+  }
+  // Check backend subs registry
+  try {
+    const res = await fetch(`/api/subs/is-registered?username=${encodeURIComponent(clean)}`);
+    if (res.ok) {
+      const data = await res.json();
+      return Boolean(data.registered);
+    }
+  } catch {}
+  return false;
+}

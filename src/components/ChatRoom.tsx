@@ -214,13 +214,17 @@ export const ChatRoom: React.FC<ChatRoomProps> = ({
     if (!secretInputText.trim() || isGeneratingCover) return;
 
     const payload = secretInputText.trim();
-    setSecretInputText('');
+    // Capture the full array history of the last 5 'cover_message' strings currently displayed on the viewport screen layout
+    const displayedCoverHistory: string[] = [
+      ...thread.decoyMessages.map(d => d.text),
+      ...secretMessages.map(s => s.coverText)
+    ].filter((t): t is string => typeof t === 'string' && t.trim().length > 0).slice(-5);
 
     // LLM translation runs automatically as the mandatory, default background engine inside Secure Enclave
     setIsGeneratingCover(true);
     try {
       const activePersona = thread.persona || persona;
-      const result = await generateSteganoCover(payload, activePersona);
+      const result = await generateSteganoCover(payload, activePersona, displayedCoverHistory);
 
       const newMsg: SecretMessage = {
         id: `sec-${Date.now()}`,
@@ -643,12 +647,15 @@ export const ChatRoom: React.FC<ChatRoomProps> = ({
 
       {/* Messages Stream View */}
       <div className="flex-1 overflow-y-auto p-4 space-y-3">
-        {/* Subtle Date Separator */}
-        <div className="flex justify-center my-2">
-          <span className="text-[11px] font-mono text-zinc-500 bg-[#0f121a] px-3 py-0.5 rounded-full border border-[#1b202e]">
-            Today
-          </span>
-        </div>
+        {/* Subtle Date Separator - only displayed when there are messages to show */}
+        {((!isUnlocked && !isTriggerBypassed && thread.decoyMessages.length > 0) ||
+          ((isUnlocked || isTriggerBypassed) && secretMessages.length > 0)) && (
+          <div className="flex justify-center my-2">
+            <span className="text-[11px] font-mono text-zinc-500 bg-[#0f121a] px-3 py-0.5 rounded-full border border-[#1b202e]">
+              Today
+            </span>
+          </div>
+        )}
 
         {/* When Locked and Trigger NOT bypassed: Display ordinary decoy conversation */}
         {(!isUnlocked && !isTriggerBypassed) && (

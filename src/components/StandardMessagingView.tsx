@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { 
   Users, 
   Send, 
@@ -12,16 +12,32 @@ import {
   X,
   Smile,
   Heart,
-  ThumbsUp
+  ThumbsUp,
+  UserCheck,
+  Terminal,
+  Radio,
+  Sparkles,
+  Wifi
 } from 'lucide-react';
 import { StandardChatThread, StandardMessage } from '../types';
 import { INITIAL_STANDARD_THREADS } from '../data/mockData';
+import { sendPuterRoomMessage, subscribePuterRoom, formatPuterRoomKey } from '../services/puterService';
 
 interface StandardMessagingViewProps {
   onLockApp: () => void;
+  currentUser?: string;
 }
 
-export const StandardMessagingView: React.FC<StandardMessagingViewProps> = ({ onLockApp }) => {
+export const StandardMessagingView: React.FC<StandardMessagingViewProps> = ({ 
+  onLockApp,
+  currentUser = 'operator'
+}) => {
+  // Target Username Collection Gate: Explicitly blocks view container until user inputs Target Username
+  const [targetUsername, setTargetUsername] = useState<string>('');
+  const [isTargetGateOpen, setIsTargetGateOpen] = useState<boolean>(true);
+  const [targetInput, setTargetInput] = useState<string>('');
+  const [gateError, setGateError] = useState<string | null>(null);
+
   const [threads, setThreads] = useState<StandardChatThread[]>(INITIAL_STANDARD_THREADS);
   const [selectedThreadId, setSelectedThreadId] = useState<string | null>(
     INITIAL_STANDARD_THREADS.length > 0 ? INITIAL_STANDARD_THREADS[0].id : null
@@ -36,17 +52,90 @@ export const StandardMessagingView: React.FC<StandardMessagingViewProps> = ({ on
   const [newCategory, setNewCategory] = useState<'school-group' | 'friends' | 'study'>('school-group');
   const [firstMessage, setFirstMessage] = useState('');
 
+  // Handle Target Username Gate Submission
+  const handleTargetGateSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanTarget = targetInput.trim().toLowerCase();
+    if (!cleanTarget) {
+      setGateError('Please enter a target account username (e.g. founder or operator)');
+      return;
+    }
+    setTargetUsername(cleanTarget);
+    setIsTargetGateOpen(false);
+    setGateError(null);
+
+    // Create or select direct thread for this target username
+    const existingThread = threads.find(t => t.title.toLowerCase().includes(cleanTarget));
+    if (existingThread) {
+      setSelectedThreadId(existingThread.id);
+    } else {
+      const directThread: StandardChatThread = {
+        id: `std-direct-${cleanTarget}`,
+        title: cleanTarget,
+        category: 'friends',
+        participantsCount: 2,
+        lastMessage: 'Puter.js direct channel connected',
+        lastTimestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        unreadCount: 0,
+        messages: [],
+      };
+      setThreads(prev => [directThread, ...prev]);
+      setSelectedThreadId(directThread.id);
+    }
+  };
+
+  // Puter.js Global State Listener on active shared room key
+  useEffect(() => {
+    if (!targetUsername) return;
+
+    const cleanup = subscribePuterRoom(currentUser, targetUsername, (incoming) => {
+      // If received message from the other participant
+      if (incoming.sender.toLowerCase() !== currentUser.toLowerCase()) {
+        const incomingText = incoming.text || incoming.coverText || incoming.truePayload || '';
+        const incomingMsg: StandardMessage = {
+          id: incoming.id,
+          sender: incoming.sender,
+          senderName: incoming.sender,
+          text: incomingText,
+          timestamp: incoming.timestamp || new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+          isUser: false,
+        };
+
+        setThreads(prev => prev.map(t => {
+          if (t.id === `std-direct-${targetUsername}` || t.title.toLowerCase() === targetUsername.toLowerCase() || t.id === selectedThreadId) {
+            // avoid duplicates
+            if (t.messages.some(m => m.id === incomingMsg.id)) return t;
+            return {
+              ...t,
+              messages: [...t.messages, incomingMsg],
+              lastMessage: `${incoming.sender}: ${incomingText}`,
+              lastTimestamp: incomingMsg.timestamp,
+            };
+          }
+          return t;
+        }));
+      }
+    });
+
+    return () => {
+      cleanup();
+    };
+  }, [currentUser, targetUsername, selectedThreadId]);
+
   const selectedThread = threads.find(t => t.id === selectedThreadId) || null;
 
-  const handleSendMessage = (e: React.FormEvent) => {
+  const handleSendMessage = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!inputText.trim() || !selectedThread) return;
 
+    const textPayload = inputText.trim();
+    setInputText('');
+
     const newMsg: StandardMessage = {
-      id: `std-m-${Date.now()}`,
-      sender: 'user',
+      id: `std-m-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+      sender: currentUser,
       senderName: 'You',
-      text: inputText.trim(),
+      text: textPayload,
       timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       isUser: true,
     };
@@ -63,7 +152,15 @@ export const StandardMessagingView: React.FC<StandardMessagingViewProps> = ({ on
       return t;
     }));
 
-    setInputText('');
+    // Broadcast over Puter.js Key-Value bus dynamically
+    if (targetUsername) {
+      await sendPuterRoomMessage(currentUser, targetUsername, {
+        id: newMsg.id,
+        text: textPayload,
+        partition: 'standard',
+        timestamp: newMsg.timestamp,
+      });
+    }
   };
 
   const handleCreateThreadSubmit = (e: React.FormEvent) => {
@@ -105,8 +202,136 @@ export const StandardMessagingView: React.FC<StandardMessagingViewProps> = ({ on
     return matchSearch && matchCat;
   });
 
+  // Explicitly block view container and prompt user for Target Username before rendering active message log lines
+  if (isTargetGateOpen || !targetUsername) {
+    return (
+      <div className="h-screen w-screen flex flex-col bg-[#07090e] text-slate-100 select-none overflow-hidden font-sans">
+        {/* Header Bar */}
+        <div className="h-14 border-b border-[#161c28] px-4 flex items-center justify-between bg-[#0b0e15] shrink-0">
+          <div className="flex items-center gap-2">
+            <GraduationCap className="w-4 h-4 text-blue-400" />
+            <span className="font-semibold text-sm text-white">Standard Chat Partition</span>
+            <span className="text-[10px] font-mono text-blue-400 bg-blue-500/10 px-1.5 py-0.5 rounded border border-blue-500/20">
+              GATE ACTIVE
+            </span>
+          </div>
+          <button
+            onClick={onLockApp}
+            className="p-1.5 rounded-lg bg-[#161d2b] hover:bg-rose-500/20 text-zinc-400 hover:text-rose-300 transition-colors"
+            title="Lock Session"
+          >
+            <Lock className="w-4 h-4" />
+          </button>
+        </div>
+
+        {/* Blocking View Container Gate */}
+        <div className="flex-1 flex items-center justify-center p-4 bg-[#07090e]">
+          <div className="w-full max-w-md bg-[#0d1017] border border-[#1b2234] rounded-2xl p-6 shadow-2xl relative overflow-hidden">
+            <div className="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-blue-500 via-indigo-500 to-cyan-500"></div>
+
+            <div className="flex items-center gap-3 mb-4">
+              <div className="w-10 h-10 rounded-xl bg-blue-500/15 border border-blue-500/30 flex items-center justify-center text-blue-400">
+                <Radio className="w-5 h-5 animate-pulse" />
+              </div>
+              <div>
+                <h2 className="text-sm font-bold text-white tracking-tight">Standard Chat Username Collection Gate</h2>
+                <p className="text-[11px] text-zinc-400">Puter.js Global Key-Value Room Routing Protocol</p>
+              </div>
+            </div>
+
+            <p className="text-xs text-zinc-300 mb-4 leading-relaxed">
+              Input the <strong className="text-white">Target Username</strong> you wish to communicate with. The application will dynamically map your shared Puter.js serverless room key (<code className="text-blue-300 font-mono text-[11px]">room_min_max</code>) for instant, multi-device cross-device messaging.
+            </p>
+
+            <form onSubmit={handleTargetGateSubmit} className="space-y-4">
+              <div>
+                <label className="block text-[11px] font-mono text-zinc-400 uppercase mb-1.5">
+                  Target Account Username
+                </label>
+                <div className="relative">
+                  <input
+                    type="text"
+                    value={targetInput}
+                    onChange={(e) => {
+                      setTargetInput(e.target.value);
+                      if (gateError) setGateError(null);
+                    }}
+                    placeholder="e.g. founder or operator"
+                    autoFocus
+                    className="w-full px-3.5 py-2.5 bg-[#121622] border border-[#222a3d] rounded-xl text-white text-xs placeholder-zinc-500 focus:outline-none focus:border-blue-500/70 transition-colors"
+                  />
+                  <div className="absolute right-3 top-2.5 text-zinc-500">
+                    <Terminal className="w-4 h-4" />
+                  </div>
+                </div>
+                {gateError && (
+                  <p className="text-[11px] text-rose-400 mt-1.5">
+                    {gateError}
+                  </p>
+                )}
+              </div>
+
+              {/* Quick Select Buttons */}
+              <div>
+                <span className="text-[10px] font-mono text-zinc-500 uppercase tracking-wider block mb-1.5">
+                  Active Serverless Network Identities:
+                </span>
+                <div className="flex items-center gap-2">
+                  {['founder', 'operator'].map((u) => (
+                    <button
+                      key={u}
+                      type="button"
+                      onClick={() => setTargetInput(u)}
+                      className={`px-2.5 py-1 text-xs rounded-lg border font-mono transition-colors ${
+                        targetInput.toLowerCase() === u
+                          ? 'bg-blue-500/20 border-blue-500/50 text-blue-300'
+                          : 'bg-[#141926] border-[#222a3d] text-zinc-400 hover:text-white'
+                      }`}
+                    >
+                      @{u}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="pt-2">
+                <button
+                  type="submit"
+                  className="w-full py-2.5 bg-blue-600 hover:bg-blue-500 active:scale-[0.99] text-white font-semibold text-xs rounded-xl shadow-lg transition-all flex items-center justify-center gap-2"
+                >
+                  <Wifi className="w-4 h-4" />
+                  <span>Establish Multi-Device Texting Channel</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="h-screen w-screen flex flex-col bg-[#07090e] text-slate-100 select-none overflow-hidden font-sans">
+      {/* Top Banner when Target Username Connected */}
+      <div className="bg-[#0b0e17] border-b border-[#182030] px-4 py-1.5 flex items-center justify-between text-[11px] text-zinc-400">
+        <div className="flex items-center gap-2">
+          <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+          <span className="text-zinc-400 font-mono text-[10px]">Puter.js Live Channel:</span>
+          <span className="text-blue-300 font-semibold font-mono">@{currentUser} ↔ @{targetUsername}</span>
+          <span className="text-[10px] text-zinc-500 font-mono hidden sm:inline">
+            ({formatPuterRoomKey(currentUser, targetUsername)})
+          </span>
+        </div>
+        <button
+          onClick={() => {
+            setTargetInput(targetUsername);
+            setIsTargetGateOpen(true);
+          }}
+          className="text-xs text-blue-400 hover:text-blue-300 underline font-medium"
+        >
+          Change Target
+        </button>
+      </div>
       {/* Main Split Layout */}
       <div className="flex-1 flex overflow-hidden">
         {/* Left Sidebar: Regular Chats & School Group Streams */}
