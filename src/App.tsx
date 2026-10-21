@@ -82,7 +82,27 @@ export default function App() {
   const [geminiConfigured, setGeminiConfigured] = useState(false);
   const [modelName, setModelName] = useState('gemini-3.8-flash');
 
-  // Fetch API status and load Puter.js serverless KV gesture rules on mount
+  // Permanently Blocked Users List (Loaded from localStorage & synced with server)
+  const [blockedUsers, setBlockedUsers] = useState<string[]>(() => {
+    try {
+      const cached = localStorage.getItem('mchat_blocked_users');
+      return cached ? JSON.parse(cached) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  // Accepted Contacts List (Loaded from localStorage)
+  const [acceptedContacts, setAcceptedContacts] = useState<string[]>(() => {
+    try {
+      const cached = localStorage.getItem('mchat_accepted_contacts');
+      return cached ? JSON.parse(cached) : ['rahul', 'jordan', 'alex', 'soccer'];
+    } catch {
+      return ['rahul', 'jordan', 'alex', 'soccer'];
+    }
+  });
+
+  // Fetch API status, load Puter.js serverless KV gesture rules, and sync blocked users on mount
   useEffect(() => {
     fetchConfigStatus().then(status => {
       setGeminiConfigured(status.geminiConfigured);
@@ -100,7 +120,17 @@ export default function App() {
         }));
       }
     });
-  }, []);
+
+    const currentUsername = userProfile?.username || 'operator';
+    fetch(`/api/blocked-users?user=${encodeURIComponent(currentUsername)}`)
+      .then(res => res.json())
+      .then(data => {
+        if (data.blocked && Array.isArray(data.blocked)) {
+          setBlockedUsers(prev => [...new Set([...prev, ...data.blocked])]);
+        }
+      })
+      .catch(() => {});
+  }, [userProfile]);
 
   // Actively poll for incoming chat requests addressed to current user's real username or email
   useEffect(() => {
@@ -114,9 +144,10 @@ export default function App() {
         const res = await fetch(`/api/chat-requests/pending?user=${encodeURIComponent(currentUsername)}&email=${encodeURIComponent(currentEmail)}`);
         const data = await res.json();
         if (data.requests && Array.isArray(data.requests) && data.requests.length > 0) {
-          // Find the first pending request not created by ourselves
+          // Find the first pending request not created by ourselves and NOT from a blocked user
           const incoming = data.requests.find((r: ChatRequest) => 
-            r.fromRealUsername.toLowerCase() !== currentUsername.toLowerCase()
+            r.fromRealUsername.toLowerCase() !== currentUsername.toLowerCase() &&
+            !blockedUsers.includes(r.fromRealUsername.toLowerCase())
           );
           if (incoming) {
             setPendingIncomingRequest(incoming);
@@ -130,7 +161,7 @@ export default function App() {
     checkPendingRequests();
     const interval = setInterval(checkPendingRequests, 3000);
     return () => clearInterval(interval);
-  }, [authProfile, userProfile]);
+  }, [authProfile, userProfile, blockedUsers]);
 
   // Active Puter.js Global Room Listener & Unified Message Synchronization Loop: Real-time multi-device sync between 'operator' (laptop) and 'founder' (mobile)
   useEffect(() => {
@@ -145,8 +176,41 @@ export default function App() {
     const handleIncomingMessage = (incoming: any) => {
       // Trigger instant UI rendering update on the receiving device synchronously without manual refresh
       if (incoming && incoming.sender && incoming.sender.toLowerCase() !== currentUsername.toLowerCase() && incoming.partition === 'secure') {
-        const sender = incoming.sender;
-        const targetChatId = incoming.chatId || `sec-thread-${sender}`;
+        const sender = incoming.sender.trim();
+        const cleanSender = sender.toLowerCase();
+
+        // 1. Drop if sender is permanently blocked
+        if (blockedUsers.includes(cleanSender)) {
+          return;
+        }
+
+        // 2. Check if sender is an unknown account
+        const isKnown = 
+          acceptedContacts.includes(cleanSender) ||
+          threads.some(t => 
+            (t.recipientIdentifier && t.recipientIdentifier.toLowerCase() === cleanSender) ||
+            t.contactName.toLowerCase() === cleanSender
+          );
+
+        if (!isKnown) {
+          // Unknown account! Prompt whether to Accept or Reject & Block
+          setPendingIncomingRequest({
+            id: incoming.id || `req-${Date.now()}`,
+            fromRealUsername: sender,
+            fromRealEmail: incoming.senderEmail || '',
+            toIdentifier: currentUsername,
+            senderFakeName: sender,
+            senderTone: 'Direct Contact',
+            senderSample: incoming.coverText || incoming.text || '',
+            initialCoverText: incoming.coverText || incoming.text || 'Encrypted transmission initiated',
+            initialSecretPayload: incoming.truePayload || incoming.text || '',
+            status: 'pending',
+            createdAt: new Date().toISOString(),
+          });
+          return;
+        }
+
+        const targetChatId = incoming.chatId || `sec-thread-${cleanSender}`;
 
         const incomingMsg: SecretMessage = {
           id: incoming.id,
@@ -169,8 +233,8 @@ export default function App() {
         setThreads(prev => {
           const existingThread = prev.find(
             t => t.id === incoming.chatId ||
-                 (t.recipientIdentifier && t.recipientIdentifier.toLowerCase() === sender.toLowerCase()) ||
-                 t.contactName.toLowerCase() === sender.toLowerCase()
+                 (t.recipientIdentifier && t.recipientIdentifier.toLowerCase() === cleanSender) ||
+                 t.contactName.toLowerCase() === cleanSender
           );
 
           if (existingThread) {
@@ -190,9 +254,9 @@ export default function App() {
           const newThread: ChatThread = {
             id: targetChatId,
             contactName: sender,
-            recipientIdentifier: sender,
+            recipientIdentifier: cleanSender,
             senderIdentifier: currentUsername,
-            avatarSeed: sender.toLowerCase().replace(/[^a-z0-9]/g, '') || 'contact',
+            avatarSeed: cleanSender.replace(/[^a-z0-9]/g, '') || 'contact',
             roleOrBio: 'Direct Serverless Enclave Link',
             lastMessage: incomingMsg.coverText,
             lastTimestamp: incomingMsg.timestamp,
@@ -230,7 +294,7 @@ export default function App() {
       cleanupActive();
       if (cleanupPeer) cleanupPeer();
     };
-  }, [authProfile, userProfile, selectedChatId, threads]);
+  }, [authProfile, userProfile, selectedChatId, threads, blockedUsers, acceptedContacts]);
 
   /**
    * Complete memory wipe of true message variables from temporary runtime cache (RAM)
@@ -273,8 +337,7 @@ export default function App() {
 
   /**
    * Add Contact & Start Conversation
-   * Accepts recipient's real username or email to route the message,
-   * but strictly conceals it by assigning a chosen Fake Username and Masked Persona.
+   * Accepts recipient's real username or email to start chatting immediately.
    */
   const handleAddEnclaveContact = async (contactData: { 
     recipientIdentifier: string;
@@ -282,8 +345,45 @@ export default function App() {
     behavioralInstructions: string; 
     sampleStyle: string 
   }) => {
+    const cleanRecipient = contactData.recipientIdentifier.trim().toLowerCase();
+    const currentUsername = userProfile?.username || 'operator';
+
+    // If recipient was previously blocked, unblock them since user explicitly initiated chat
+    if (blockedUsers.includes(cleanRecipient)) {
+      setBlockedUsers(prev => {
+        const next = prev.filter(u => u !== cleanRecipient);
+        localStorage.setItem('mchat_blocked_users', JSON.stringify(next));
+        return next;
+      });
+      try {
+        await fetch('/api/blocked-users/unblock', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ blocker: currentUsername, unblocked: cleanRecipient }),
+        });
+      } catch {}
+    }
+
+    // Add to accepted contacts
+    setAcceptedContacts(prev => {
+      const next = [...new Set([...prev, cleanRecipient])];
+      localStorage.setItem('mchat_accepted_contacts', JSON.stringify(next));
+      return next;
+    });
+
+    // Check if thread with this recipient already exists
+    const existingThread = threads.find(
+      t => (t.recipientIdentifier && t.recipientIdentifier.toLowerCase() === cleanRecipient) ||
+           t.contactName.toLowerCase() === cleanRecipient
+    );
+
+    if (existingThread) {
+      setSelectedChatId(existingThread.id);
+      return;
+    }
+
     const newPersona: PersonaConfig = {
-      displayName: contactData.name, // The FAKE USERNAME / DISPLAY NAME
+      displayName: contactData.name, // Display Name
       relationship: 'Covered Contact',
       traits: contactData.behavioralInstructions,
       location: 'Relay Network',
@@ -294,9 +394,9 @@ export default function App() {
     const threadId = `sec-th-${Date.now()}`;
     const newThread: ChatThread = {
       id: threadId,
-      contactName: contactData.name, // Strictly the FAKE USERNAME (displayed in UI)
-      recipientIdentifier: contactData.recipientIdentifier, // Kept strictly internal, NEVER displayed
-      senderIdentifier: userProfile?.username || 'operator',
+      contactName: contactData.name,
+      recipientIdentifier: cleanRecipient,
+      senderIdentifier: currentUsername,
       avatarSeed: contactData.name.toLowerCase().replace(/[^a-z0-9]/g, '') || 'contact',
       roleOrBio: contactData.behavioralInstructions,
       lastMessage: 'Steganographic session initialized',
@@ -311,15 +411,15 @@ export default function App() {
     setThreads(prev => [newThread, ...prev]);
     setSelectedChatId(newThread.id);
 
-    // Send the chat request to server so recipient can be notified and prompted to configure their masking profile
+    // Send the chat request to server so recipient can be notified and prompted
     try {
       await fetch('/api/chat-requests/send', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          fromRealUsername: userProfile?.username || 'operator',
+          fromRealUsername: currentUsername,
           fromRealEmail: userProfile?.email || '',
-          toIdentifier: contactData.recipientIdentifier,
+          toIdentifier: cleanRecipient,
           senderFakeName: contactData.name,
           senderTone: contactData.behavioralInstructions,
           senderSample: contactData.sampleStyle,
@@ -334,13 +434,22 @@ export default function App() {
 
   /**
    * Recipient accepts incoming chat request:
-   * Sets up their own cover profile, fake username, and tone.
-   * After this step, the sender's real username is COMPLETELY HIDDEN and never displayed.
+   * Adds sender to accepted contacts and opens the thread.
    */
   const handleAcceptIncomingRequest = async (
     request: ChatRequest,
     maskingConfig: { fakeUsername: string; tone: string; sampleStyle: string }
   ) => {
+    const cleanSender = request.fromRealUsername.toLowerCase();
+    const currentUsername = userProfile?.username || 'operator';
+
+    // Mark as accepted contact
+    setAcceptedContacts(prev => {
+      const next = [...new Set([...prev, cleanSender])];
+      localStorage.setItem('mchat_accepted_contacts', JSON.stringify(next));
+      return next;
+    });
+
     try {
       await fetch('/api/chat-requests/accept', {
         method: 'POST',
@@ -356,9 +465,9 @@ export default function App() {
       console.warn('Failed to accept chat request on server:', err);
     }
 
-    const threadId = request.id;
+    const threadId = request.id || `sec-thread-${cleanSender}`;
     const newPersona: PersonaConfig = {
-      displayName: maskingConfig.fakeUsername, // The FAKE USERNAME chosen by recipient!
+      displayName: maskingConfig.fakeUsername,
       relationship: 'Covered Contact',
       traits: maskingConfig.tone,
       location: 'Relay Network',
@@ -368,13 +477,13 @@ export default function App() {
 
     const newThread: ChatThread = {
       id: threadId,
-      contactName: maskingConfig.fakeUsername, // Real username is scrubbed; only Fake Username displayed!
-      recipientIdentifier: request.fromRealUsername, // Kept internal for routing, NEVER displayed
-      senderIdentifier: userProfile?.username || 'operator',
+      contactName: maskingConfig.fakeUsername,
+      recipientIdentifier: cleanSender,
+      senderIdentifier: currentUsername,
       connectedRequestId: request.id,
       avatarSeed: maskingConfig.fakeUsername.toLowerCase().replace(/[^a-z0-9]/g, '') || 'contact',
       roleOrBio: maskingConfig.tone,
-      lastMessage: request.initialCoverText || 'Covered session linked',
+      lastMessage: request.initialCoverText || 'Chat accepted and connected',
       lastTimestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       unreadCount: 0,
       isSteganoTarget: true,
@@ -384,7 +493,7 @@ export default function App() {
     };
 
     setThreads(prev => {
-      const withoutExisting = prev.filter(t => t.id !== threadId);
+      const withoutExisting = prev.filter(t => t.id !== threadId && t.recipientIdentifier?.toLowerCase() !== cleanSender);
       return [newThread, ...withoutExisting];
     });
 
@@ -394,21 +503,91 @@ export default function App() {
         chatId: threadId,
         sender: 'contact',
         coverText: request.initialCoverText,
-        truePayload: request.initialPayload || 'Initial handshake transmission verified.',
+        truePayload: request.initialSecretPayload || request.initialPayload || 'Initial handshake transmission verified.',
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
         status: 'delivered',
         urgencyLevel: 'medium',
         isMasked: true,
       };
-      setSecretMessages(prev => [...prev, initMsg]);
+      setSecretMessages(prev => {
+        if (prev.some(m => m.id === initMsg.id)) return prev;
+        return [...prev, initMsg];
+      });
     }
 
     setSelectedChatId(threadId);
     setPendingIncomingRequest(null);
   };
 
-  const handleDeclineIncomingRequest = (request: ChatRequest) => {
+  /**
+   * Recipient rejects incoming chat request:
+   * The messages sent from that particular user are blocked always.
+   */
+  const handleRejectIncomingRequest = async (request: ChatRequest) => {
+    const sender = request.fromRealUsername.toLowerCase();
+    const currentUsername = userProfile?.username || 'operator';
+
+    // 1. Permanently block this sender
+    setBlockedUsers(prev => {
+      const next = [...new Set([...prev, sender])];
+      localStorage.setItem('mchat_blocked_users', JSON.stringify(next));
+      return next;
+    });
+
+    // 2. Sync to server backend
+    try {
+      await fetch('/api/blocked-users/block', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          blocker: currentUsername,
+          blocked: sender,
+        }),
+      });
+
+      if (request.id) {
+        await fetch('/api/chat-requests/reject', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            requestId: request.id,
+            blockerUsername: currentUsername,
+          }),
+        });
+      }
+    } catch (e) {
+      console.warn('Failed to register block on server:', e);
+    }
+
+    // 3. Dismiss prompt
     setPendingIncomingRequest(null);
+  };
+
+  /**
+   * Unblock a previously blocked user
+   */
+  const handleUnblockUser = async (targetUsername: string) => {
+    const cleanTarget = targetUsername.toLowerCase();
+    const currentUsername = userProfile?.username || 'operator';
+
+    setBlockedUsers(prev => {
+      const next = prev.filter(u => u !== cleanTarget);
+      localStorage.setItem('mchat_blocked_users', JSON.stringify(next));
+      return next;
+    });
+
+    try {
+      await fetch('/api/blocked-users/unblock', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          blocker: currentUsername,
+          unblocked: cleanTarget,
+        }),
+      });
+    } catch (e) {
+      console.warn('Failed to unblock on server:', e);
+    }
   };
 
   // Update Permanent Partition Traits in settings
@@ -654,6 +833,8 @@ export default function App() {
             geminiConfigured={geminiConfigured}
             userProfile={userProfile}
             onUpdatePartitions={handleUpdatePartitions}
+            blockedUsers={blockedUsers}
+            onUnblockUser={handleUnblockUser}
           />
         </div>
 
@@ -720,7 +901,7 @@ export default function App() {
         <IncomingChatRequestModal
           request={pendingIncomingRequest}
           onAccept={handleAcceptIncomingRequest}
-          onDecline={handleDeclineIncomingRequest}
+          onReject={handleRejectIncomingRequest}
         />
       )}
     </div>

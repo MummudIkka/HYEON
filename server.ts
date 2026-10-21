@@ -406,6 +406,7 @@ app.get('/api/sync/messages', (req: Request, res: Response) => {
 // ==========================================
 const puterRoomStore: Record<string, any[]> = {};
 const networkDatabaseStream: any[] = [];
+const blockedUsersStore: Record<string, string[]> = {};
 
 app.post('/api/sync/stream', (req: Request, res: Response) => {
   const payload = req.body;
@@ -413,6 +414,18 @@ app.post('/api/sync/stream', (req: Request, res: Response) => {
     res.status(400).json({ error: 'Valid payload with id required' });
     return;
   }
+
+  // Check if recipient has blocked this sender
+  if (payload.receiver && payload.sender) {
+    const cleanReceiver = String(payload.receiver).trim().toLowerCase();
+    const cleanSender = String(payload.sender).trim().toLowerCase();
+    if (blockedUsersStore[cleanReceiver]?.includes(cleanSender)) {
+      // Discard silently because sender is permanently blocked
+      res.json({ success: true, dropped: true, message: 'Sender is blocked by recipient' });
+      return;
+    }
+  }
+
   const existingIdx = networkDatabaseStream.findIndex(m => m.id === payload.id);
   if (existingIdx >= 0) {
     networkDatabaseStream[existingIdx] = payload;
@@ -451,10 +464,13 @@ app.get('/api/sync/stream', (req: Request, res: Response) => {
     result = result.filter(m => m.partition === partition);
   }
   if (username) {
+    const blockedList = blockedUsersStore[username] || [];
     result = result.filter(m => {
       const s = String(m.sender || '').toLowerCase();
       const r = String(m.receiver || '').toLowerCase();
       const rk = String(m.roomKey || '').toLowerCase();
+      // Drop if sender is blocked by this user
+      if (blockedList.includes(s)) return false;
       return s === username || r === username || rk.includes(username);
     });
   }
@@ -497,15 +513,26 @@ app.post('/api/sync/puter-room', (req: Request, res: Response) => {
 app.get('/api/sync/puter-room', (req: Request, res: Response) => {
   const roomKey = (req.query.roomKey as string || '').trim().toLowerCase();
   const username = (req.query.username as string || '').trim().toLowerCase();
+  const blockedList = username ? (blockedUsersStore[username] || []) : [];
+
   if (roomKey) {
-    res.json({ messages: puterRoomStore[roomKey] || [] });
+    const raw = puterRoomStore[roomKey] || [];
+    const filtered = blockedList.length > 0 
+      ? raw.filter((m: any) => !blockedList.includes(String(m.sender || '').toLowerCase()))
+      : raw;
+    res.json({ messages: filtered });
     return;
   }
   if (username) {
     const list: any[] = [];
     Object.keys(puterRoomStore).forEach(rk => {
       if (rk.toLowerCase().includes(username)) {
-        list.push(...puterRoomStore[rk]);
+        puterRoomStore[rk].forEach((m: any) => {
+          const s = String(m.sender || '').toLowerCase();
+          if (!blockedList.includes(s)) {
+            list.push(m);
+          }
+        });
       }
     });
     res.json({ messages: list });
@@ -552,7 +579,7 @@ interface ChatRequestRecord {
   senderSample?: string;
   initialCoverText: string;
   initialSecretPayload?: string;
-  status: 'pending' | 'accepted' | 'declined';
+  status: 'pending' | 'accepted' | 'declined' | 'rejected';
   createdAt: string;
   recipientFakeName?: string; // Masked fake username chosen by recipient
   recipientTone?: string;
@@ -635,6 +662,82 @@ app.post('/api/chat-requests/accept', (req: Request, res: Response) => {
     request: reqRecord,
     message: 'Chat request accepted and masking profile applied' 
   });
+});
+
+// Recipient rejects incoming request and blocks the sender permanently
+app.post('/api/chat-requests/reject', (req: Request, res: Response) => {
+  const { requestId, blockerUsername } = req.body;
+  const reqRecord = chatRequestsStore.find(r => r.id === requestId);
+  
+  if (reqRecord) {
+    reqRecord.status = 'rejected';
+    const sender = reqRecord.fromRealUsername.toLowerCase();
+    const blocker = (blockerUsername || reqRecord.toIdentifier).toLowerCase();
+    
+    if (!blockedUsersStore[blocker]) {
+      blockedUsersStore[blocker] = [];
+    }
+    if (!blockedUsersStore[blocker].includes(sender)) {
+      blockedUsersStore[blocker].push(sender);
+    }
+  }
+
+  res.json({ 
+    success: true, 
+    message: 'Chat request rejected. Sender is permanently blocked from contacting you.' 
+  });
+});
+
+// ==========================================
+// PERSISTENT BLOCKED USERS MANAGEMENT
+// ==========================================
+app.get('/api/blocked-users', (req: Request, res: Response) => {
+  const user = (req.query.user as string || '').trim().toLowerCase();
+  if (!user) {
+    res.json({ blocked: [] });
+    return;
+  }
+  res.json({ blocked: blockedUsersStore[user] || [] });
+});
+
+app.post('/api/blocked-users/block', (req: Request, res: Response) => {
+  const { blocker, blocked } = req.body;
+  if (!blocker || !blocked) {
+    res.status(400).json({ error: 'blocker and blocked parameters required' });
+    return;
+  }
+  const cleanBlocker = String(blocker).trim().toLowerCase();
+  const cleanBlocked = String(blocked).trim().toLowerCase();
+  
+  if (!blockedUsersStore[cleanBlocker]) {
+    blockedUsersStore[cleanBlocker] = [];
+  }
+  if (!blockedUsersStore[cleanBlocker].includes(cleanBlocked)) {
+    blockedUsersStore[cleanBlocker].push(cleanBlocked);
+  }
+
+  // Also update any pending requests
+  chatRequestsStore.forEach(r => {
+    if (r.fromRealUsername.toLowerCase() === cleanBlocked && r.toIdentifier.toLowerCase() === cleanBlocker) {
+      r.status = 'rejected';
+    }
+  });
+
+  res.json({ success: true, blocked: blockedUsersStore[cleanBlocker] });
+});
+
+app.post('/api/blocked-users/unblock', (req: Request, res: Response) => {
+  const { blocker, unblocked } = req.body;
+  if (!blocker || !unblocked) {
+    res.status(400).json({ error: 'blocker and unblocked required' });
+    return;
+  }
+  const cleanBlocker = String(blocker).trim().toLowerCase();
+  const cleanUnblocked = String(unblocked).trim().toLowerCase();
+  if (blockedUsersStore[cleanBlocker]) {
+    blockedUsersStore[cleanBlocker] = blockedUsersStore[cleanBlocker].filter(u => u !== cleanUnblocked);
+  }
+  res.json({ success: true, blocked: blockedUsersStore[cleanBlocker] || [] });
 });
 
 // Query all requests for active sessions

@@ -67,9 +67,12 @@ export interface ChatRequest {
   fromRealEmail?: string;
   toIdentifier: string; // Target real username or email used for delivery
   senderFakeName?: string;
+  senderTone?: string;
+  senderSample?: string;
   initialCoverText?: string;
   initialPayload?: string;
-  status: 'pending' | 'accepted' | 'declined';
+  initialSecretPayload?: string;
+  status: 'pending' | 'accepted' | 'declined' | 'rejected';
   createdAt: string;
   recipientFakeName?: string;
   recipientTone?: string;

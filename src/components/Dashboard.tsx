@@ -16,7 +16,11 @@ import {
   Sparkles,
   Check,
   Radio,
-  ExternalLink
+  ExternalLink,
+  Ban,
+  ChevronDown,
+  ChevronUp,
+  UserCheck
 } from 'lucide-react';
 import { ChatThread, PersonaConfig, UserProfile } from '../types';
 
@@ -39,6 +43,8 @@ interface DashboardProps {
   userProfile?: UserProfile | null;
   onUpdatePartitions?: (includeDecoy: boolean, includeStandard: boolean) => void;
   onSwitchUser?: (newUser: UserProfile) => void;
+  blockedUsers?: string[];
+  onUnblockUser?: (username: string) => void;
 }
 
 export const Dashboard: React.FC<DashboardProps> = ({
@@ -55,6 +61,8 @@ export const Dashboard: React.FC<DashboardProps> = ({
   userProfile,
   onUpdatePartitions,
   onSwitchUser,
+  blockedUsers = [],
+  onUnblockUser,
 }) => {
   const [activeTab, setActiveTab] = useState<'chats' | 'calls' | 'archive' | 'profile'>('chats');
   const [searchQuery, setSearchQuery] = useState('');
@@ -147,13 +155,21 @@ export const Dashboard: React.FC<DashboardProps> = ({
     );
   };
 
+  const [showAdvancedDisguise, setShowAdvancedDisguise] = useState(false);
+
   const handleCreateContactSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!recipientIdentifier.trim() || !newContactName.trim()) return;
+    const cleanId = recipientIdentifier.trim();
+    if (!cleanId) return;
+
+    // A user can simply type the username or email to start chatting!
+    const derivedName = (newContactName.trim() && newContactName.trim() !== 'Alex')
+      ? newContactName.trim()
+      : (cleanId.includes('@') ? cleanId.split('@')[0] : cleanId.charAt(0).toUpperCase() + cleanId.slice(1));
 
     onAddContact({
-      recipientIdentifier: recipientIdentifier.trim(),
-      name: newContactName.trim(), // Fake username / cover profile name
+      recipientIdentifier: cleanId,
+      name: derivedName,
       behavioralInstructions: newBehavioralInstructions.trim() || 'Casual everyday friend, talks about work, coffee, and weekend sports',
       sampleStyle: newSampleStyle.trim() || 'Hey, did you catch the game earlier? Free for a quick coffee?',
     });
@@ -162,6 +178,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
     setNewContactName('Alex');
     setNewBehavioralInstructions('');
     setNewSampleStyle('');
+    setShowAdvancedDisguise(false);
     setIsAddContactOpen(false);
   };
 
@@ -409,7 +426,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
             <div className="p-4 border-b border-[#1b2234] flex items-center justify-between bg-[#111520]">
               <div className="flex items-center gap-2">
                 <Plus className="w-4 h-4 text-cyan-400" />
-                <h3 className="font-semibold text-sm text-white">Start New Secure Contact</h3>
+                <h3 className="font-semibold text-sm text-white">Start a New Chat</h3>
               </div>
               <button
                 onClick={() => setIsAddContactOpen(false)}
@@ -424,26 +441,23 @@ export const Dashboard: React.FC<DashboardProps> = ({
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between">
                   <label className="block text-[11px] font-mono text-cyan-300 uppercase tracking-wider">
-                    Recipient Real Username or Email *
+                    Recipient Username or Email *
                   </label>
-                  <span className="text-[10px] font-mono text-zinc-500">Routing Target</span>
+                  <span className="text-[10px] font-mono text-zinc-500">Instant Chat</span>
                 </div>
                 <input
                   type="text"
                   required
+                  autoFocus
                   value={recipientIdentifier}
                   onChange={(e) => setRecipientIdentifier(e.target.value)}
-                  placeholder="e.g. operator, eshan, user2@mchat.network"
+                  placeholder="e.g. founder, operator, or user@email.com"
                   className="w-full px-3.5 py-2.5 bg-[#121622] border border-[#222a3d] focus:border-cyan-500/60 rounded-xl text-white text-xs placeholder-zinc-500 focus:outline-none"
                 />
 
-                {/* Privacy Guarantee Note */}
-                <div className="p-2 rounded-lg bg-[#0c0f16] border border-[#1b2232] text-[11px] text-zinc-400 flex items-start gap-2">
-                  <span className="text-cyan-400 font-bold shrink-0 mt-0.5">🔒</span>
-                  <span>
-                    <strong>Confidential Routing:</strong> This email or username will <strong>NOT</strong> be displayed once the conversation begins. Only your chosen cover profile will be visible.
-                  </span>
-                </div>
+                <p className="text-[11px] text-zinc-400 leading-relaxed">
+                  Simply enter the username or email of the person you want to chat with. The system connects seamlessly to their account in real time.
+                </p>
 
                 {/* Registered Network Users Quick Pill selector */}
                 {registeredUsers.length > 0 && (
@@ -469,83 +483,71 @@ export const Dashboard: React.FC<DashboardProps> = ({
                 )}
               </div>
 
-              {/* Cover Profile & Masking Settings */}
-              <div className="pt-2 border-t border-[#1b2234] space-y-3">
-                <div className="flex items-center justify-between">
-                  <span className="text-[11px] font-mono uppercase text-zinc-300">Cover Profile & Masking</span>
-                  <span className="text-[10px] text-zinc-500 font-mono">Disguise Persona</span>
-                </div>
+              {/* Optional Collapsible: Custom Cover Disguise */}
+              <div className="pt-2 border-t border-[#1b2234]">
+                <button
+                  type="button"
+                  onClick={() => setShowAdvancedDisguise(!showAdvancedDisguise)}
+                  className="flex items-center justify-between w-full py-1 text-zinc-400 hover:text-white transition-colors text-[11px] font-mono"
+                >
+                  <span>Optional: Customize Steganographic Cover Disguise</span>
+                  {showAdvancedDisguise ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                </button>
 
-                {/* Quick Presets */}
-                <div className="grid grid-cols-3 gap-2">
-                  {presets.map((p) => (
-                    <button
-                      key={p.id}
-                      type="button"
-                      onClick={() => handleApplyPreset(p)}
-                      className={`p-2 rounded-xl text-left border transition-all ${
-                        selectedPreset === p.id
-                          ? 'bg-cyan-500/15 border-cyan-500/50 text-cyan-200'
-                          : 'bg-[#121622] border-[#202738] text-zinc-400 hover:text-white hover:bg-[#181d2c]'
-                      }`}
-                    >
-                      <div className="font-semibold text-[11px]">{p.name}</div>
-                      <div className="text-[10px] text-zinc-500 truncate">{p.fakeName}</div>
-                    </button>
-                  ))}
-                </div>
+                {showAdvancedDisguise && (
+                  <div className="pt-3 space-y-3">
+                    {/* Quick Presets */}
+                    <div className="grid grid-cols-3 gap-2">
+                      {presets.map((p) => (
+                        <button
+                          key={p.id}
+                          type="button"
+                          onClick={() => handleApplyPreset(p)}
+                          className={`p-2 rounded-xl text-left border transition-all ${
+                            selectedPreset === p.id
+                              ? 'bg-cyan-500/15 border-cyan-500/50 text-cyan-200'
+                              : 'bg-[#121622] border-[#202738] text-zinc-400 hover:text-white hover:bg-[#181d2c]'
+                          }`}
+                        >
+                          <div className="font-semibold text-[11px]">{p.name}</div>
+                          <div className="text-[10px] text-zinc-500 truncate">{p.fakeName}</div>
+                        </button>
+                      ))}
+                    </div>
 
-                <div>
-                  <label className="block text-[11px] font-mono text-zinc-300 uppercase tracking-wider mb-1">
-                    Fake Username / Display Name (Displayed in UI) *
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={newContactName}
-                    onChange={(e) => {
-                      setNewContactName(e.target.value);
-                      setSelectedPreset('custom');
-                    }}
-                    placeholder="e.g. Alex, Maya, Study Partner"
-                    className="w-full px-3.5 py-2.5 bg-[#121622] border border-[#222a3d] rounded-xl text-white text-xs placeholder-zinc-500 focus:outline-none focus:border-cyan-500/60"
-                  />
-                  <span className="text-[10px] text-zinc-500 mt-1 block">
-                    This fake username will replace the recipient's real identity in your chat interface.
-                  </span>
-                </div>
+                    <div>
+                      <label className="block text-[11px] font-mono text-zinc-300 uppercase tracking-wider mb-1">
+                        Fake Username / Display Name (Displayed in UI)
+                      </label>
+                      <input
+                        type="text"
+                        value={newContactName}
+                        onChange={(e) => {
+                          setNewContactName(e.target.value);
+                          setSelectedPreset('custom');
+                        }}
+                        placeholder="e.g. Alex, Maya, Study Partner"
+                        className="w-full px-3.5 py-2.5 bg-[#121622] border border-[#222a3d] rounded-xl text-white text-xs placeholder-zinc-500 focus:outline-none focus:border-cyan-500/60"
+                      />
+                    </div>
 
-                <div>
-                  <label className="block text-[11px] font-mono text-zinc-300 uppercase tracking-wider mb-1">
-                    Behavioral Instructions & Tone
-                  </label>
-                  <textarea
-                    rows={2}
-                    value={newBehavioralInstructions}
-                    onChange={(e) => {
-                      setNewBehavioralInstructions(e.target.value);
-                      setSelectedPreset('custom');
-                    }}
-                    placeholder="e.g. College sports buddy, writes concisely with casual everyday slang"
-                    className="w-full px-3.5 py-2 bg-[#121622] border border-[#222a3d] rounded-xl text-white text-xs placeholder-zinc-500 focus:outline-none focus:border-cyan-500/60"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-[11px] font-mono text-zinc-300 uppercase tracking-wider mb-1">
-                    Custom String Sample (Style Reference)
-                  </label>
-                  <textarea
-                    rows={2}
-                    value={newSampleStyle}
-                    onChange={(e) => {
-                      setNewSampleStyle(e.target.value);
-                      setSelectedPreset('custom');
-                    }}
-                    placeholder="e.g. Hey, did you see the match recap? Free for badminton this weekend?"
-                    className="w-full px-3.5 py-2 bg-[#121622] border border-[#222a3d] rounded-xl text-white text-xs placeholder-zinc-500 focus:outline-none focus:border-cyan-500/60"
-                  />
-                </div>
+                    <div>
+                      <label className="block text-[11px] font-mono text-zinc-300 uppercase tracking-wider mb-1">
+                        Behavioral Instructions & Tone
+                      </label>
+                      <textarea
+                        rows={2}
+                        value={newBehavioralInstructions}
+                        onChange={(e) => {
+                          setNewBehavioralInstructions(e.target.value);
+                          setSelectedPreset('custom');
+                        }}
+                        placeholder="e.g. College sports buddy, writes concisely with casual everyday slang"
+                        className="w-full px-3.5 py-2 bg-[#121622] border border-[#222a3d] rounded-xl text-white text-xs placeholder-zinc-500 focus:outline-none focus:border-cyan-500/60"
+                      />
+                    </div>
+                  </div>
+                )}
               </div>
 
               <div className="pt-2 flex items-center justify-end gap-2 border-t border-[#1b2234]">
@@ -558,9 +560,10 @@ export const Dashboard: React.FC<DashboardProps> = ({
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-2 bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-black font-semibold rounded-xl shadow transition-all flex items-center gap-1.5"
+                  className="px-4 py-2.5 bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-black font-semibold rounded-xl shadow-lg transition-all flex items-center gap-1.5"
                 >
-                  <span>Start Chat & Send Request</span>
+                  <MessageSquare className="w-3.5 h-3.5" />
+                  <span>Start Chatting</span>
                 </button>
               </div>
             </form>
@@ -568,14 +571,14 @@ export const Dashboard: React.FC<DashboardProps> = ({
         </div>
       )}
 
-      {/* App Settings Modal (Update Partition Traits) */}
+      {/* App Settings Modal (Update Partition Traits & Blocked Users) */}
       {isSettingsOpen && (
         <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="w-full max-w-sm bg-[#0d1017] border border-[#21283a] rounded-2xl shadow-2xl overflow-hidden flex flex-col animate-fade-in text-left">
-            <div className="p-4 border-b border-[#1b2234] flex items-center justify-between bg-[#111520]">
+          <div className="w-full max-w-sm bg-[#0d1017] border border-[#21283a] rounded-2xl shadow-2xl overflow-hidden flex flex-col animate-fade-in text-left max-h-[90vh]">
+            <div className="p-4 border-b border-[#1b2234] flex items-center justify-between bg-[#111520] shrink-0">
               <div className="flex items-center gap-2">
                 <Settings className="w-4 h-4 text-cyan-400" />
-                <h3 className="font-semibold text-sm text-white">Partition Settings</h3>
+                <h3 className="font-semibold text-sm text-white">App Settings</h3>
               </div>
               <button
                 onClick={() => setIsSettingsOpen(false)}
@@ -585,7 +588,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
               </button>
             </div>
 
-            <div className="p-5 space-y-4 text-xs">
+            <div className="p-5 space-y-4 text-xs overflow-y-auto flex-1">
               <p className="text-[11px] text-zinc-400">
                 Update your permanent user partition traits. Disabled partitions will be safely blocked during gateway authentication.
               </p>
@@ -618,29 +621,57 @@ export const Dashboard: React.FC<DashboardProps> = ({
                 </label>
               </div>
 
+              {/* Permanently Blocked Accounts Section */}
+              <div className="pt-3 border-t border-[#1b2234]">
+                <div className="flex items-center gap-1.5 text-rose-400 mb-2">
+                  <Ban className="w-3.5 h-3.5" />
+                  <span className="font-semibold text-xs text-white">Permanently Blocked Accounts</span>
+                </div>
+                {blockedUsers.length === 0 ? (
+                  <p className="text-[11px] text-zinc-500">No accounts are currently blocked.</p>
+                ) : (
+                  <div className="space-y-1.5">
+                    {blockedUsers.map((u) => (
+                      <div key={u} className="flex items-center justify-between p-2 rounded-lg bg-[#11141c] border border-[#1e2436]">
+                        <span className="font-mono text-zinc-300 text-[11px]">@{u}</span>
+                        {onUnblockUser && (
+                          <button
+                            type="button"
+                            onClick={() => onUnblockUser(u)}
+                            className="px-2 py-0.5 text-[10px] rounded bg-[#182030] hover:bg-emerald-500/20 text-zinc-400 hover:text-emerald-300 border border-[#242e44] transition-colors"
+                          >
+                            Unblock
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
               {settingsSaved && (
                 <div className="p-2.5 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-xs flex items-center gap-2">
                   <Check className="w-4 h-4" />
-                  <span>Partition traits saved permanently.</span>
+                  <span>Settings updated successfully.</span>
                 </div>
               )}
+            </div>
 
-              <div className="pt-2 flex items-center justify-end gap-2 border-t border-[#1b2234]">
-                <button
-                  type="button"
-                  onClick={() => setIsSettingsOpen(false)}
-                  className="px-3.5 py-2 bg-[#141926] hover:bg-[#1a2132] text-zinc-400 hover:text-white rounded-xl transition-colors"
-                >
-                  Close
-                </button>
-                <button
-                  type="button"
-                  onClick={handleSavePartitionTraits}
-                  className="px-4 py-2 bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-black font-semibold rounded-xl shadow transition-all"
-                >
-                  Save Traits
-                </button>
-              </div>
+            <div className="p-4 flex items-center justify-end gap-2 border-t border-[#1b2234] bg-[#111520] shrink-0">
+              <button
+                type="button"
+                onClick={() => setIsSettingsOpen(false)}
+                className="px-3.5 py-2 bg-[#141926] hover:bg-[#1a2132] text-zinc-400 hover:text-white rounded-xl transition-colors text-xs"
+              >
+                Close
+              </button>
+              <button
+                type="button"
+                onClick={handleSavePartitionTraits}
+                className="px-4 py-2 bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-black font-semibold rounded-xl shadow transition-all text-xs"
+              >
+                Save Settings
+              </button>
             </div>
           </div>
         </div>

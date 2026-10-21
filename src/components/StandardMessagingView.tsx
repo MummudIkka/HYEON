@@ -89,6 +89,14 @@ export const StandardMessagingView: React.FC<StandardMessagingViewProps> = ({
     if (!targetUsername) return;
 
     const cleanup = subscribePuterRoom(currentUser, targetUsername, (incoming) => {
+      // Check if sender is permanently blocked
+      try {
+        const blocked: string[] = JSON.parse(localStorage.getItem('mchat_blocked_users') || '[]');
+        if (blocked.includes(incoming.sender.toLowerCase())) {
+          return;
+        }
+      } catch {}
+
       // If received message from the other participant
       if (incoming.sender.toLowerCase() !== currentUser.toLowerCase()) {
         const incomingText = incoming.text || incoming.coverText || incoming.truePayload || '';
@@ -240,13 +248,13 @@ export const StandardMessagingView: React.FC<StandardMessagingViewProps> = ({
             </div>
 
             <p className="text-xs text-zinc-300 mb-4 leading-relaxed">
-              Input the <strong className="text-white">Target Username</strong> you wish to communicate with. The application will dynamically map your shared Puter.js serverless room key (<code className="text-blue-300 font-mono text-[11px]">room_min_max</code>) for instant, multi-device cross-device messaging.
+              Input the <strong className="text-white">Target Username or Email</strong> you wish to communicate with. The application will dynamically map your shared Puter.js serverless room key (<code className="text-blue-300 font-mono text-[11px]">room_min_max</code>) for instant, multi-device cross-device messaging.
             </p>
 
             <form onSubmit={handleTargetGateSubmit} className="space-y-4">
               <div>
                 <label className="block text-[11px] font-mono text-zinc-400 uppercase mb-1.5">
-                  Target Account Username
+                  Target Account Username or Email
                 </label>
                 <div className="relative">
                   <input
@@ -256,7 +264,7 @@ export const StandardMessagingView: React.FC<StandardMessagingViewProps> = ({
                       setTargetInput(e.target.value);
                       if (gateError) setGateError(null);
                     }}
-                    placeholder="e.g. founder or operator"
+                    placeholder="e.g. founder, operator, or user@mchat.com"
                     autoFocus
                     className="w-full px-3.5 py-2.5 bg-[#121622] border border-[#222a3d] rounded-xl text-white text-xs placeholder-zinc-500 focus:outline-none focus:border-blue-500/70 transition-colors"
                   />

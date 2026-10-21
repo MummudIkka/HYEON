@@ -9,26 +9,32 @@ import {
   EyeOff, 
   MessageSquare,
   Lock,
-  Layers
+  Layers,
+  Ban,
+  ShieldCheck,
+  ChevronDown,
+  ChevronUp
 } from 'lucide-react';
 import { ChatRequest } from '../types';
 
 interface IncomingChatRequestModalProps {
   request: ChatRequest;
   onAccept: (request: ChatRequest, maskingConfig: { fakeUsername: string; tone: string; sampleStyle: string }) => void;
-  onDecline: (request: ChatRequest) => void;
+  onReject: (request: ChatRequest) => void;
 }
 
 export const IncomingChatRequestModal: React.FC<IncomingChatRequestModalProps> = ({
   request,
   onAccept,
-  onDecline,
+  onReject,
 }) => {
-  // Step 1: Request Alert showing the real username
-  // Step 2: Masking Configuration for the recipient (Fake username, tone, sample style)
-  const [step, setStep] = useState<'alert' | 'configure'>('alert');
+  // Step 1: Accept or Reject Alert
+  // Step 2: (Optional) Customize Masking Configuration
+  const [step, setStep] = useState<'decision' | 'configure'>('decision');
+  const [showAdvancedDisguise, setShowAdvancedDisguise] = useState(false);
   
-  const [fakeUsername, setFakeUsername] = useState('Alex');
+  const defaultFakeName = request.fromRealUsername.charAt(0).toUpperCase() + request.fromRealUsername.slice(1);
+  const [fakeUsername, setFakeUsername] = useState(defaultFakeName || 'Alex');
   const [tone, setTone] = useState('Casual friend, chats about coffee, sports, and weekend plans');
   const [sampleStyle, setSampleStyle] = useState('Hey, did you catch the match highlights? Free for coffee later?');
   const [selectedPreset, setSelectedPreset] = useState<'casual' | 'study' | 'colleague' | 'custom'>('casual');
@@ -37,7 +43,7 @@ export const IncomingChatRequestModal: React.FC<IncomingChatRequestModalProps> =
     {
       id: 'casual' as const,
       label: 'Casual Friend',
-      fakeName: 'Alex',
+      fakeName: defaultFakeName || 'Alex',
       tone: 'Casual friend, chats about coffee, sports, and weekend plans',
       sample: 'Hey, did you catch the match highlights? Free for coffee later?',
     },
@@ -64,8 +70,12 @@ export const IncomingChatRequestModal: React.FC<IncomingChatRequestModalProps> =
     setSampleStyle(p.sample);
   };
 
-  const handleProceedToConfig = () => {
-    setStep('configure');
+  const handleQuickAccept = () => {
+    onAccept(request, {
+      fakeUsername: fakeUsername.trim() || defaultFakeName || 'Alex',
+      tone: tone.trim() || 'Casual friend, everyday texting',
+      sampleStyle: sampleStyle.trim() || 'Hey, let me know when you get a second.',
+    });
   };
 
   const handleFinalAccept = (e: React.FormEvent) => {
@@ -83,33 +93,38 @@ export const IncomingChatRequestModal: React.FC<IncomingChatRequestModalProps> =
     <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-4">
       <div className="w-full max-w-md bg-[#0d1017] border border-[#242c3e] rounded-2xl shadow-2xl overflow-hidden flex flex-col animate-fade-in text-left">
         
-        {/* Step 1: Real Username Visible during initial incoming chat request */}
-        {step === 'alert' && (
+        {/* Step 1: Decision Alert - Accept or Reject & Block */}
+        {step === 'decision' && (
           <div className="flex flex-col">
             <div className="p-4 border-b border-[#1b2234] flex items-center justify-between bg-[#111520]">
-              <div className="flex items-center gap-2 text-cyan-400">
+              <div className="flex items-center gap-2 text-amber-400">
                 <ShieldAlert className="w-4 h-4" />
-                <span className="font-semibold text-sm text-white">Incoming Secure Chat Request</span>
+                <span className="font-semibold text-sm text-white">Incoming Message from Unknown Account</span>
               </div>
               <button
-                onClick={() => onDecline(request)}
-                className="p-1 rounded-lg text-zinc-400 hover:text-white hover:bg-[#1a2132] transition-colors"
-                title="Decline request"
+                onClick={() => onReject(request)}
+                className="p-1 rounded-lg text-zinc-400 hover:text-rose-400 hover:bg-rose-500/10 transition-colors"
+                title="Reject & Block"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
             <div className="p-5 space-y-4">
-              <div className="p-4 rounded-xl bg-gradient-to-br from-cyan-950/40 to-blue-950/20 border border-cyan-500/30 space-y-2">
-                <div className="flex items-center gap-2 text-xs font-mono text-cyan-300">
-                  <User className="w-4 h-4 text-cyan-400" />
-                  <span>NEW USER INVITATION</span>
+              <div className="p-4 rounded-xl bg-gradient-to-br from-amber-950/20 via-[#101420] to-blue-950/20 border border-amber-500/30 space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2 text-xs font-mono text-amber-300">
+                    <User className="w-3.5 h-3.5 text-amber-400" />
+                    <span>NEW UNKNOWN SENDER</span>
+                  </div>
+                  <span className="text-[10px] font-mono text-zinc-500 bg-[#141926] px-2 py-0.5 rounded border border-[#222a3d]">
+                    Pending Verification
+                  </span>
                 </div>
                 
-                {/* Real Username displayed prominently during initial request */}
-                <div className="pt-1">
-                  <div className="text-[11px] font-mono uppercase text-zinc-400">Requesting Real User</div>
+                {/* Real Username & Email Display */}
+                <div>
+                  <div className="text-[10px] font-mono uppercase text-zinc-400 tracking-wider">Sender Account</div>
                   <div className="text-base font-bold text-white tracking-tight flex items-center gap-2 mt-0.5">
                     <span className="text-cyan-400 font-mono">@{request.fromRealUsername}</span>
                     {request.fromRealEmail && (
@@ -118,35 +133,59 @@ export const IncomingChatRequestModal: React.FC<IncomingChatRequestModalProps> =
                   </div>
                 </div>
 
+                {/* Initial Message Preview */}
+                {request.initialCoverText && (
+                  <div className="p-2.5 rounded-lg bg-[#0a0d14] border border-[#1b2234]">
+                    <div className="text-[10px] font-mono text-zinc-400 uppercase mb-0.5 flex items-center gap-1.5">
+                      <MessageSquare className="w-3 h-3 text-cyan-400" />
+                      <span>Initial Message Preview</span>
+                    </div>
+                    <p className="text-xs text-zinc-200 italic">"{request.initialCoverText}"</p>
+                  </div>
+                )}
+
                 <p className="text-xs text-zinc-300 leading-relaxed pt-1">
-                  This user has initiated a steganographic message link with you. To protect your conversation, you must configure a <strong>cover profile and fake username</strong> before connecting.
+                  You have received an incoming message from this unknown user. Do you want to <strong>Accept</strong> the conversation or <strong>Reject</strong> and permanently block them?
                 </p>
               </div>
 
-              {/* Privacy Mandate Notice */}
-              <div className="p-3 rounded-xl bg-[#11141c] border border-[#1e2436] flex items-start gap-2.5">
-                <EyeOff className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
-                <div className="text-[11px] text-zinc-300 leading-relaxed">
-                  <strong>Strict Masking Mandate:</strong> Once you configure your cover profile, the real username <code className="text-cyan-300 font-mono">@{request.fromRealUsername}</code> will be completely masked and never displayed on your screen.
+              {/* Warning Notice about Permanent Block */}
+              <div className="p-3 rounded-xl bg-rose-950/20 border border-rose-500/25 flex items-start gap-2.5">
+                <Ban className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+                <div className="text-[11px] text-rose-200 leading-relaxed">
+                  <strong>Permanent Protection:</strong> Clicking <strong>Reject</strong> will permanently block <code className="text-rose-300 font-mono font-bold">@{request.fromRealUsername}</code>. All future messages sent from this account will be automatically dropped.
                 </div>
               </div>
 
-              <div className="flex items-center justify-end gap-2 pt-2 border-t border-[#1b2234]">
+              {/* Primary Action Buttons: Accept or Reject */}
+              <div className="pt-2 flex flex-col sm:flex-row items-center justify-between gap-2.5 border-t border-[#1b2234]">
                 <button
                   type="button"
-                  onClick={() => onDecline(request)}
-                  className="px-3.5 py-2 bg-[#141926] hover:bg-[#1a2132] text-zinc-400 hover:text-white text-xs font-medium rounded-xl transition-colors"
+                  onClick={() => onReject(request)}
+                  className="w-full sm:w-auto px-4 py-2.5 bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/40 text-rose-300 hover:text-white text-xs font-semibold rounded-xl transition-all flex items-center justify-center gap-2 shadow-sm"
                 >
-                  Decline
+                  <Ban className="w-3.5 h-3.5" />
+                  <span>Reject & Block Sender</span>
                 </button>
-                <button
-                  type="button"
-                  onClick={handleProceedToConfig}
-                  className="px-4 py-2 bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-black font-semibold text-xs rounded-xl shadow transition-all flex items-center gap-1.5"
-                >
-                  <span>Configure Masking & Connect</span>
-                  <ArrowRight className="w-3.5 h-3.5" />
-                </button>
+
+                <div className="flex items-center gap-2 w-full sm:w-auto">
+                  <button
+                    type="button"
+                    onClick={() => setStep('configure')}
+                    className="px-3 py-2.5 bg-[#141926] hover:bg-[#1a2132] border border-[#222a3d] text-zinc-400 hover:text-white text-xs rounded-xl transition-colors"
+                    title="Customize cover persona before accepting"
+                  >
+                    Disguise Options
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleQuickAccept}
+                    className="flex-1 sm:flex-none px-4 py-2.5 bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-black font-semibold text-xs rounded-xl shadow-lg transition-all flex items-center justify-center gap-1.5"
+                  >
+                    <Check className="w-3.5 h-3.5 stroke-[2.5]" />
+                    <span>Accept & Chat</span>
+                  </button>
+                </div>
               </div>
             </div>
           </div>
@@ -158,11 +197,11 @@ export const IncomingChatRequestModal: React.FC<IncomingChatRequestModalProps> =
             <div className="p-4 border-b border-[#1b2234] flex items-center justify-between bg-[#111520]">
               <div className="flex items-center gap-2 text-cyan-400">
                 <Layers className="w-4 h-4" />
-                <span className="font-semibold text-sm text-white">Configure Cover Profile & Tone</span>
+                <span className="font-semibold text-sm text-white">Configure Cover Disguise Profile</span>
               </div>
               <button
                 type="button"
-                onClick={() => setStep('alert')}
+                onClick={() => setStep('decision')}
                 className="p-1 rounded-lg text-zinc-400 hover:text-white hover:bg-[#1a2132] transition-colors"
                 title="Back"
               >
@@ -202,7 +241,7 @@ export const IncomingChatRequestModal: React.FC<IncomingChatRequestModalProps> =
               {/* Fake Username Field */}
               <div>
                 <label className="block text-[11px] font-mono text-zinc-300 uppercase tracking-wider mb-1">
-                  Fake Username / Cover Display Name (Mandatory)
+                  Cover Display Name / Fake Username (Displayed in UI)
                 </label>
                 <input
                   type="text"
@@ -215,9 +254,6 @@ export const IncomingChatRequestModal: React.FC<IncomingChatRequestModalProps> =
                   placeholder="e.g. Alex, Maya, Jordan"
                   className="w-full px-3.5 py-2.5 bg-[#121622] border border-[#222a3d] rounded-xl text-white text-xs placeholder-zinc-500 focus:outline-none focus:border-cyan-500/60"
                 />
-                <span className="text-[10px] text-zinc-500 mt-1 block">
-                  This fake name replaces the real username in your chat list and bubbles.
-                </span>
               </div>
 
               {/* Tone / Behavioral Instructions */}
@@ -257,7 +293,7 @@ export const IncomingChatRequestModal: React.FC<IncomingChatRequestModalProps> =
               <div className="pt-2 flex items-center justify-end gap-2 border-t border-[#1b2234]">
                 <button
                   type="button"
-                  onClick={() => setStep('alert')}
+                  onClick={() => setStep('decision')}
                   className="px-3.5 py-2 bg-[#141926] hover:bg-[#1a2132] text-zinc-400 hover:text-white rounded-xl transition-colors"
                 >
                   Back
@@ -267,7 +303,7 @@ export const IncomingChatRequestModal: React.FC<IncomingChatRequestModalProps> =
                   className="px-4 py-2 bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-black font-semibold rounded-xl shadow transition-all flex items-center gap-1.5"
                 >
                   <Check className="w-3.5 h-3.5 stroke-[2.5]" />
-                  <span>Save Cover Profile & Join Chat</span>
+                  <span>Save Profile & Join Chat</span>
                 </button>
               </div>
             </div>
