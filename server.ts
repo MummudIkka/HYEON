@@ -400,10 +400,66 @@ app.get('/api/sync/messages', (req: Request, res: Response) => {
 });
 
 // ==========================================
-// PUTER.JS GLOBAL KV ROOM SYNC RELAY
+// UNIFIED NETWORK DATABASE STREAM & PUTER.JS GLOBAL KV RELAY
 // Global key: room_{min}_{max} across laptop ('operator') and mobile ('founder')
+// Configured to write payloads to a unified network database stream
 // ==========================================
 const puterRoomStore: Record<string, any[]> = {};
+const networkDatabaseStream: any[] = [];
+
+app.post('/api/sync/stream', (req: Request, res: Response) => {
+  const payload = req.body;
+  if (!payload || !payload.id) {
+    res.status(400).json({ error: 'Valid payload with id required' });
+    return;
+  }
+  const existingIdx = networkDatabaseStream.findIndex(m => m.id === payload.id);
+  if (existingIdx >= 0) {
+    networkDatabaseStream[existingIdx] = payload;
+  } else {
+    networkDatabaseStream.push(payload);
+    if (networkDatabaseStream.length > 500) {
+      networkDatabaseStream.shift();
+    }
+  }
+
+  // Synchronously update room store if roomKey provided
+  if (payload.roomKey) {
+    const cleanKey = String(payload.roomKey).trim().toLowerCase();
+    if (!puterRoomStore[cleanKey]) puterRoomStore[cleanKey] = [];
+    const rIdx = puterRoomStore[cleanKey].findIndex((m: any) => m.id === payload.id);
+    if (rIdx >= 0) {
+      puterRoomStore[cleanKey][rIdx] = payload;
+    } else {
+      puterRoomStore[cleanKey].push(payload);
+      if (puterRoomStore[cleanKey].length > 200) puterRoomStore[cleanKey].shift();
+    }
+  }
+  res.json({ success: true, count: networkDatabaseStream.length, payload });
+});
+
+app.get('/api/sync/stream', (req: Request, res: Response) => {
+  const username = (req.query.username as string || '').trim().toLowerCase();
+  const partition = req.query.partition as string;
+  const since = req.query.since ? Number(req.query.since) : 0;
+
+  let result = networkDatabaseStream;
+  if (since > 0) {
+    result = result.filter(m => (m.timestampMs || 0) > since);
+  }
+  if (partition) {
+    result = result.filter(m => m.partition === partition);
+  }
+  if (username) {
+    result = result.filter(m => {
+      const s = String(m.sender || '').toLowerCase();
+      const r = String(m.receiver || '').toLowerCase();
+      const rk = String(m.roomKey || '').toLowerCase();
+      return s === username || r === username || rk.includes(username);
+    });
+  }
+  res.json({ messages: result });
+});
 
 app.post('/api/sync/puter-room', (req: Request, res: Response) => {
   const { roomKey, payload } = req.body;
@@ -424,16 +480,38 @@ app.post('/api/sync/puter-room', (req: Request, res: Response) => {
       puterRoomStore[cleanKey].shift();
     }
   }
+
+  // Also push to unified stream
+  const streamIdx = networkDatabaseStream.findIndex(m => m.id === payload.id);
+  const streamItem = { ...payload, roomKey: cleanKey, timestampMs: Date.now() };
+  if (streamIdx >= 0) {
+    networkDatabaseStream[streamIdx] = streamItem;
+  } else {
+    networkDatabaseStream.push(streamItem);
+    if (networkDatabaseStream.length > 500) networkDatabaseStream.shift();
+  }
+
   res.json({ success: true, count: puterRoomStore[cleanKey].length, payload });
 });
 
 app.get('/api/sync/puter-room', (req: Request, res: Response) => {
   const roomKey = (req.query.roomKey as string || '').trim().toLowerCase();
-  if (!roomKey) {
-    res.json({ messages: [] });
+  const username = (req.query.username as string || '').trim().toLowerCase();
+  if (roomKey) {
+    res.json({ messages: puterRoomStore[roomKey] || [] });
     return;
   }
-  res.json({ messages: puterRoomStore[roomKey] || [] });
+  if (username) {
+    const list: any[] = [];
+    Object.keys(puterRoomStore).forEach(rk => {
+      if (rk.toLowerCase().includes(username)) {
+        list.push(...puterRoomStore[rk]);
+      }
+    });
+    res.json({ messages: list });
+    return;
+  }
+  res.json({ messages: [] });
 });
 
 // Generic Puter KV Store Relay (Zero-Popup Serverless KV)

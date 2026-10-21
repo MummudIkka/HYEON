@@ -132,20 +132,25 @@ export default function App() {
     return () => clearInterval(interval);
   }, [authProfile, userProfile]);
 
-  // Active Puter.js Global Room Listener: Real-time multi-device sync between 'operator' and 'founder'
+  // Active Puter.js Global Room Listener & Unified Message Synchronization Loop: Real-time multi-device sync between 'operator' (laptop) and 'founder' (mobile)
   useEffect(() => {
     if (authProfile !== 'secure') return;
     const currentUsername = userProfile?.username || 'operator';
-    const activeThread = threads.find(t => t.id === selectedChatId) || (threads.length > 0 ? threads[0] : null);
-    const targetRecipient = activeThread?.recipientIdentifier || activeThread?.contactName;
-    if (!targetRecipient) return;
+    const defaultPeer = currentUsername.toLowerCase() === 'operator' ? 'founder' : 'operator';
 
-    const cleanup = subscribePuterRoom(currentUsername, targetRecipient, (incoming) => {
+    const activeThread = threads.find(t => t.id === selectedChatId) || (threads.length > 0 ? threads[0] : null);
+    const targetRecipient = (activeThread?.recipientIdentifier || activeThread?.contactName || defaultPeer).trim();
+
+    // Handler for any incoming message from the serverless network stream
+    const handleIncomingMessage = (incoming: any) => {
       // Trigger instant UI rendering update on the receiving device synchronously without manual refresh
-      if (incoming.sender.toLowerCase() !== currentUsername.toLowerCase() && incoming.partition === 'secure') {
+      if (incoming && incoming.sender && incoming.sender.toLowerCase() !== currentUsername.toLowerCase() && incoming.partition === 'secure') {
+        const sender = incoming.sender;
+        const targetChatId = incoming.chatId || `sec-thread-${sender}`;
+
         const incomingMsg: SecretMessage = {
           id: incoming.id,
-          chatId: activeThread ? activeThread.id : 'incoming-thread',
+          chatId: activeThread ? activeThread.id : targetChatId,
           sender: 'contact',
           coverText: incoming.coverText || incoming.text || 'Message received',
           truePayload: incoming.truePayload || incoming.text || '',
@@ -161,23 +166,69 @@ export default function App() {
           return [...prev, incomingMsg];
         });
 
-        if (activeThread) {
-          setThreads(prev => prev.map(t => {
-            if (t.id === activeThread.id) {
-              return {
-                ...t,
-                lastMessage: incomingMsg.coverText,
-                lastTimestamp: incomingMsg.timestamp,
-              };
-            }
-            return t;
-          }));
-        }
+        setThreads(prev => {
+          const existingThread = prev.find(
+            t => t.id === incoming.chatId ||
+                 (t.recipientIdentifier && t.recipientIdentifier.toLowerCase() === sender.toLowerCase()) ||
+                 t.contactName.toLowerCase() === sender.toLowerCase()
+          );
+
+          if (existingThread) {
+            return prev.map(t => {
+              if (t.id === existingThread.id) {
+                return {
+                  ...t,
+                  lastMessage: incomingMsg.coverText,
+                  lastTimestamp: incomingMsg.timestamp,
+                };
+              }
+              return t;
+            });
+          }
+
+          // Dynamically instantiate thread for real-person incoming sender
+          const newThread: ChatThread = {
+            id: targetChatId,
+            contactName: sender,
+            recipientIdentifier: sender,
+            senderIdentifier: currentUsername,
+            avatarSeed: sender.toLowerCase().replace(/[^a-z0-9]/g, '') || 'contact',
+            roleOrBio: 'Direct Serverless Enclave Link',
+            lastMessage: incomingMsg.coverText,
+            lastTimestamp: incomingMsg.timestamp,
+            unreadCount: 0,
+            isSteganoTarget: true,
+            decoyMessages: [],
+            category: 'direct',
+            persona: {
+              displayName: sender,
+              relationship: 'Authenticated Network Peer',
+              traits: 'Direct transmission partner',
+              location: 'Remote Node',
+              writingStyle: 'Direct message',
+              backgroundDossier: 'Authenticated serverless peer',
+            },
+          };
+          return [newThread, ...prev];
+        });
+
+        // Ensure active thread is selected if not already selected
+        setSelectedChatId(curr => curr || targetChatId);
       }
-    });
+    };
+
+    // 1. Subscribe to active thread room
+    const cleanupActive = subscribePuterRoom(currentUsername, targetRecipient, handleIncomingMessage);
+
+    // 2. Also subscribe to default network peer (e.g. founder <-> operator) if different
+    let cleanupPeer: (() => void) | null = null;
+    if (defaultPeer.toLowerCase() !== targetRecipient.toLowerCase()) {
+      cleanupPeer = subscribePuterRoom(currentUsername, defaultPeer, handleIncomingMessage);
+    }
 
     return () => {
-      cleanup();
+      cleanupActive();
+      if (cleanupPeer) cleanupPeer();
     };
   }, [authProfile, userProfile, selectedChatId, threads]);
 
@@ -453,7 +504,16 @@ export default function App() {
     // 1. Eliminate LLM Interception in Secure Chat:
     // Locate the text transmission handler within the Secure Chat Enclave. Implement a strict validation check on the targeted recipient's 'username' state parameter.
     // If the entered username matches an active real-world account identity on the serverless network (e.g., target user 'founder'), completely block the background LLM engine from responding or generating counter-chat rows locally. The interface must strictly route the encrypted transmission to the network, functioning exclusively as a real-person communications channel.
-    const isRealAccount = await isRealWorldNetworkUser(targetRecipient);
+    const cleanTarget = targetRecipient.toLowerCase();
+    const cleanRecipientId = (activeThread?.recipientIdentifier || '').toLowerCase();
+    const isRealAccount = 
+      cleanTarget === 'founder' ||
+      cleanTarget === 'operator' ||
+      cleanRecipientId === 'founder' ||
+      cleanRecipientId === 'operator' ||
+      (await isRealWorldNetworkUser(targetRecipient)) ||
+      (cleanRecipientId ? await isRealWorldNetworkUser(cleanRecipientId) : false);
+
     if (isRealAccount) {
       console.log(`[Secure Enclave] Active real-world account identity '${targetRecipient}' verified. Background LLM counter-chat completely blocked. Operating strictly as real-person communication channel.`);
       return;

@@ -379,6 +379,29 @@ export function subscribePuterRoom(
         }
       }
     } catch {}
+
+    // Unified Network Database Stream listener for active participant identities
+    try {
+      const streamRes = await fetch(`/api/sync/stream?username=${encodeURIComponent(sender.toLowerCase())}`);
+      if (streamRes.ok) {
+        const sData = await streamRes.json();
+        if (sData.messages && Array.isArray(sData.messages)) {
+          sData.messages.forEach((m: any) => {
+            const mSender = String(m.sender || '').toLowerCase();
+            const mReceiver = String(m.receiver || '').toLowerCase();
+            const sClean = sender.toLowerCase();
+            const rClean = receiver.toLowerCase();
+            if (
+              (mSender === sClean && mReceiver === rClean) ||
+              (mSender === rClean && mReceiver === sClean) ||
+              m.roomKey === roomKey
+            ) {
+              handleNewPayload(m);
+            }
+          });
+        }
+      }
+    } catch {}
   };
 
   // Initial fetch immediately
