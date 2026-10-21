@@ -37,7 +37,8 @@ export interface PersonaConfig {
 export interface SecretMessage {
   id: string;
   chatId: string;
-  sender: 'user' | 'contact';
+  sender: 'user' | 'contact' | string;
+  receiver?: string;
   coverText: string;
   truePayload: string;
   timestamp: string;

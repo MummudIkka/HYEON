@@ -408,6 +408,23 @@ const puterRoomStore: Record<string, any[]> = {};
 const networkDatabaseStream: any[] = [];
 const blockedUsersStore: Record<string, string[]> = {};
 
+// Helper to resolve user aliases (username and email) from subsStore
+function getAliasesForUser(identifier: string): string[] {
+  const clean = identifier.trim().toLowerCase();
+  const aliases = new Set<string>([clean]);
+  try {
+    const sub = subsStore.find(u => 
+      u.username.toLowerCase() === clean || 
+      (u.email && u.email.toLowerCase() === clean)
+    );
+    if (sub) {
+      if (sub.username) aliases.add(sub.username.toLowerCase());
+      if (sub.email) aliases.add(sub.email.toLowerCase());
+    }
+  } catch {}
+  return Array.from(aliases);
+}
+
 app.post('/api/sync/stream', (req: Request, res: Response) => {
   const payload = req.body;
   if (!payload || !payload.id) {
@@ -419,18 +436,31 @@ app.post('/api/sync/stream', (req: Request, res: Response) => {
   if (payload.receiver && payload.sender) {
     const cleanReceiver = String(payload.receiver).trim().toLowerCase();
     const cleanSender = String(payload.sender).trim().toLowerCase();
-    if (blockedUsersStore[cleanReceiver]?.includes(cleanSender)) {
+    const receiverAliases = getAliasesForUser(cleanReceiver);
+    
+    // Check if any alias of receiver has blocked any alias of sender
+    const isBlocked = receiverAliases.some(recv => 
+      blockedUsersStore[recv]?.includes(cleanSender)
+    );
+
+    if (isBlocked) {
       // Discard silently because sender is permanently blocked
       res.json({ success: true, dropped: true, message: 'Sender is blocked by recipient' });
       return;
     }
   }
 
+  const streamItem = {
+    ...payload,
+    timestampMs: payload.timestampMs || Date.now(),
+    status: payload.status || 'delivered',
+  };
+
   const existingIdx = networkDatabaseStream.findIndex(m => m.id === payload.id);
   if (existingIdx >= 0) {
-    networkDatabaseStream[existingIdx] = payload;
+    networkDatabaseStream[existingIdx] = { ...networkDatabaseStream[existingIdx], ...streamItem };
   } else {
-    networkDatabaseStream.push(payload);
+    networkDatabaseStream.push(streamItem);
     if (networkDatabaseStream.length > 500) {
       networkDatabaseStream.shift();
     }
@@ -442,19 +472,28 @@ app.post('/api/sync/stream', (req: Request, res: Response) => {
     if (!puterRoomStore[cleanKey]) puterRoomStore[cleanKey] = [];
     const rIdx = puterRoomStore[cleanKey].findIndex((m: any) => m.id === payload.id);
     if (rIdx >= 0) {
-      puterRoomStore[cleanKey][rIdx] = payload;
+      puterRoomStore[cleanKey][rIdx] = { ...puterRoomStore[cleanKey][rIdx], ...streamItem };
     } else {
-      puterRoomStore[cleanKey].push(payload);
+      puterRoomStore[cleanKey].push(streamItem);
       if (puterRoomStore[cleanKey].length > 200) puterRoomStore[cleanKey].shift();
     }
   }
-  res.json({ success: true, count: networkDatabaseStream.length, payload });
+  res.json({ success: true, count: networkDatabaseStream.length, payload: streamItem });
 });
 
 app.get('/api/sync/stream', (req: Request, res: Response) => {
-  const username = (req.query.username as string || '').trim().toLowerCase();
+  const rawUser = ((req.query.username as string) || (req.query.user as string) || '').trim().toLowerCase();
+  const rawEmail = ((req.query.email as string) || '').trim().toLowerCase();
   const partition = req.query.partition as string;
   const since = req.query.since ? Number(req.query.since) : 0;
+
+  const userAliases = new Set<string>();
+  if (rawUser) {
+    getAliasesForUser(rawUser).forEach(a => userAliases.add(a));
+  }
+  if (rawEmail) {
+    getAliasesForUser(rawEmail).forEach(a => userAliases.add(a));
+  }
 
   let result = networkDatabaseStream;
   if (since > 0) {
@@ -463,18 +502,57 @@ app.get('/api/sync/stream', (req: Request, res: Response) => {
   if (partition) {
     result = result.filter(m => m.partition === partition);
   }
-  if (username) {
-    const blockedList = blockedUsersStore[username] || [];
+  if (userAliases.size > 0) {
     result = result.filter(m => {
       const s = String(m.sender || '').toLowerCase();
       const r = String(m.receiver || '').toLowerCase();
       const rk = String(m.roomKey || '').toLowerCase();
-      // Drop if sender is blocked by this user
-      if (blockedList.includes(s)) return false;
-      return s === username || r === username || rk.includes(username);
+
+      // Check if this user blocked the sender
+      for (const alias of userAliases) {
+        if (blockedUsersStore[alias]?.includes(s)) return false;
+      }
+
+      // Check if user is sender or receiver
+      const isParticipant = Array.from(userAliases).some(alias => 
+        s === alias || r === alias || rk.includes(alias)
+      );
+      return isParticipant;
     });
   }
   res.json({ messages: result });
+});
+
+// Read receipt handler: Recipient marks a message as read
+app.post('/api/sync/read-receipt', (req: Request, res: Response) => {
+  const { messageId, readBy, sender } = req.body;
+  if (!messageId) {
+    res.status(400).json({ error: 'messageId is required' });
+    return;
+  }
+
+  let found = false;
+  // Update in networkDatabaseStream
+  for (let i = 0; i < networkDatabaseStream.length; i++) {
+    if (networkDatabaseStream[i].id === messageId) {
+      networkDatabaseStream[i].status = 'read';
+      found = true;
+      break;
+    }
+  }
+
+  // Update in puterRoomStore
+  for (const key of Object.keys(puterRoomStore)) {
+    const list = puterRoomStore[key];
+    for (let i = 0; i < list.length; i++) {
+      if (list[i].id === messageId) {
+        list[i].status = 'read';
+        found = true;
+      }
+    }
+  }
+
+  res.json({ success: true, messageId, status: 'read' });
 });
 
 app.post('/api/sync/puter-room', (req: Request, res: Response) => {

@@ -29,6 +29,8 @@ import {
   loadUserGestureRules, 
   sendPuterRoomMessage, 
   subscribePuterRoom, 
+  subscribeUserInbox,
+  sendReadReceipt,
   isRealWorldNetworkUser 
 } from './services/puterService';
 import { enclaveMemoryManager } from './utils/enclaveMemoryManager';
@@ -163,7 +165,7 @@ export default function App() {
     return () => clearInterval(interval);
   }, [authProfile, userProfile, blockedUsers]);
 
-  // Active Puter.js Global Room Listener & Unified Message Synchronization Loop: Real-time multi-device sync between 'operator' (laptop) and 'founder' (mobile)
+  // Active Puter.js Global Room Listener & Unified Message Synchronization Loop: Real-time multi-device sync
   useEffect(() => {
     if (authProfile !== 'secure') return;
     const currentUsername = userProfile?.username || 'operator';
@@ -174,8 +176,21 @@ export default function App() {
 
     // Handler for any incoming message from the serverless network stream
     const handleIncomingMessage = (incoming: any) => {
-      // Trigger instant UI rendering update on the receiving device synchronously without manual refresh
-      if (incoming && incoming.sender && incoming.sender.toLowerCase() !== currentUsername.toLowerCase() && incoming.partition === 'secure') {
+      if (!incoming) return;
+
+      // Handle Read Receipts: If the other user read our message
+      if (incoming.type === 'read_receipt' || incoming.status === 'read') {
+        setSecretMessages(prev => prev.map(m => {
+          if (m.id === incoming.id) {
+            return { ...m, status: 'read' };
+          }
+          return m;
+        }));
+        return;
+      }
+
+      // Trigger instant UI rendering update on receiving device synchronously without manual refresh
+      if (incoming.sender && incoming.sender.toLowerCase() !== currentUsername.toLowerCase() && incoming.partition === 'secure') {
         const sender = incoming.sender.trim();
         const cleanSender = sender.toLowerCase();
 
@@ -185,12 +200,13 @@ export default function App() {
         }
 
         // 2. Check if sender is an unknown account
-        const isKnown = 
-          acceptedContacts.includes(cleanSender) ||
-          threads.some(t => 
-            (t.recipientIdentifier && t.recipientIdentifier.toLowerCase() === cleanSender) ||
-            t.contactName.toLowerCase() === cleanSender
-          );
+        const matchingThread = threads.find(t => 
+          (t.recipientIdentifier && t.recipientIdentifier.toLowerCase() === cleanSender) ||
+          t.contactName.toLowerCase() === cleanSender ||
+          t.id === incoming.chatId
+        );
+
+        const isKnown = acceptedContacts.includes(cleanSender) || !!matchingThread;
 
         if (!isKnown) {
           // Unknown account! Prompt whether to Accept or Reject & Block
@@ -210,20 +226,26 @@ export default function App() {
           return;
         }
 
-        const targetChatId = incoming.chatId || `sec-thread-${cleanSender}`;
+        const effectiveChatId = matchingThread ? matchingThread.id : (incoming.chatId || `sec-thread-${cleanSender}`);
 
         const incomingMsg: SecretMessage = {
           id: incoming.id,
-          chatId: activeThread ? activeThread.id : targetChatId,
+          chatId: effectiveChatId,
           sender: 'contact',
+          receiver: currentUsername,
           coverText: incoming.coverText || incoming.text || 'Message received',
           truePayload: incoming.truePayload || incoming.text || '',
           timestamp: incoming.timestamp || new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
           status: 'delivered',
           urgencyLevel: 'medium',
-          isMasked: true,
-          reactions: [],
+          isMasked: incoming.isMasked !== false,
+          reactions: incoming.reactions || [],
         };
+
+        // If user is currently viewing this conversation, dispatch read receipt
+        if (selectedChatId === effectiveChatId) {
+          sendReadReceipt(incoming.id, currentUsername, cleanSender);
+        }
 
         setSecretMessages(prev => {
           if (prev.some(m => m.id === incomingMsg.id)) return prev;
@@ -232,7 +254,7 @@ export default function App() {
 
         setThreads(prev => {
           const existingThread = prev.find(
-            t => t.id === incoming.chatId ||
+            t => t.id === effectiveChatId ||
                  (t.recipientIdentifier && t.recipientIdentifier.toLowerCase() === cleanSender) ||
                  t.contactName.toLowerCase() === cleanSender
           );
@@ -252,7 +274,7 @@ export default function App() {
 
           // Dynamically instantiate thread for real-person incoming sender
           const newThread: ChatThread = {
-            id: targetChatId,
+            id: effectiveChatId,
             contactName: sender,
             recipientIdentifier: cleanSender,
             senderIdentifier: currentUsername,
@@ -277,24 +299,38 @@ export default function App() {
         });
 
         // Ensure active thread is selected if not already selected
-        setSelectedChatId(curr => curr || targetChatId);
+        setSelectedChatId(curr => curr || effectiveChatId);
       }
     };
 
-    // 1. Subscribe to active thread room
+    // 1. Subscribe to universal user inbox (receives all incoming messages for this user)
+    const cleanupInbox = subscribeUserInbox(currentUsername, userProfile?.email, handleIncomingMessage);
+
+    // 2. Also subscribe to active thread room
     const cleanupActive = subscribePuterRoom(currentUsername, targetRecipient, handleIncomingMessage);
 
-    // 2. Also subscribe to default network peer (e.g. founder <-> operator) if different
-    let cleanupPeer: (() => void) | null = null;
-    if (defaultPeer.toLowerCase() !== targetRecipient.toLowerCase()) {
-      cleanupPeer = subscribePuterRoom(currentUsername, defaultPeer, handleIncomingMessage);
-    }
-
     return () => {
+      cleanupInbox();
       cleanupActive();
-      if (cleanupPeer) cleanupPeer();
     };
   }, [authProfile, userProfile, selectedChatId, threads, blockedUsers, acceptedContacts]);
+
+  // Dispatch read receipts when actively viewing a conversation in secure enclave
+  useEffect(() => {
+    if (!selectedChatId || authProfile !== 'secure') return;
+    const currentUsername = userProfile?.username || 'operator';
+    const activeThread = threads.find(t => t.id === selectedChatId);
+    if (!activeThread) return;
+    const contactId = (activeThread.recipientIdentifier || activeThread.contactName || '').toLowerCase();
+
+    secretMessages.forEach(m => {
+      const isThisThread = m.chatId === selectedChatId || 
+        (m.sender && m.sender.toLowerCase() === contactId);
+      if (isThisThread && m.sender !== 'user' && m.status !== 'read') {
+        sendReadReceipt(m.id, currentUsername, contactId);
+      }
+    });
+  }, [selectedChatId, authProfile, secretMessages, threads, userProfile]);
 
   /**
    * Complete memory wipe of true message variables from temporary runtime cache (RAM)
@@ -534,7 +570,20 @@ export default function App() {
       return next;
     });
 
-    // 2. Sync to server backend
+    // 2. Remove any messages and threads from this blocked sender always
+    setSecretMessages(prev => prev.filter(m => {
+      const s = (m.sender || '').toLowerCase();
+      const r = (m.receiver || '').toLowerCase();
+      return s !== sender && r !== sender;
+    }));
+
+    setThreads(prev => prev.filter(t => {
+      const r = (t.recipientIdentifier || '').toLowerCase();
+      const c = t.contactName.toLowerCase();
+      return r !== sender && c !== sender;
+    }));
+
+    // 3. Sync to server backend
     try {
       await fetch('/api/blocked-users/block', {
         method: 'POST',
@@ -559,7 +608,7 @@ export default function App() {
       console.warn('Failed to register block on server:', e);
     }
 
-    // 3. Dismiss prompt
+    // 4. Dismiss prompt
     setPendingIncomingRequest(null);
   };
 
@@ -660,8 +709,11 @@ export default function App() {
         coverText: newMsg.coverText,
         truePayload: newMsg.truePayload,
         timestamp: newMsg.timestamp,
+        status: 'delivered',
         partition: 'secure',
       });
+      // Mark as delivered in local state once transmitted over the network
+      setSecretMessages(prev => prev.map(m => m.id === newMsg.id ? { ...m, status: 'delivered' } : m));
     }
 
     // Broadcast through sync bus as network fallback
@@ -847,7 +899,13 @@ export default function App() {
               thread={selectedThread}
               persona={selectedThread.persona || persona}
               settings={settings}
-              secretMessages={secretMessages.filter(m => m.chatId === selectedThread.id)}
+              secretMessages={secretMessages.filter(m => {
+                if (m.chatId === selectedThread.id) return true;
+                const contactId = (selectedThread.recipientIdentifier || selectedThread.contactName || '').toLowerCase();
+                const mSender = (m.sender || '').toLowerCase();
+                const mReceiver = (m.receiver || '').toLowerCase();
+                return contactId && (mSender === contactId || mReceiver === contactId);
+              })}
               onBackToDashboard={() => setSelectedChatId('')}
               onSendSecretMessage={handleSendSecretMessage}
               onSendDecoyMessage={handleSendDecoyMessage}

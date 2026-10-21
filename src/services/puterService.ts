@@ -227,7 +227,7 @@ export async function loadUserGestureRules(): Promise<GestureTriggerProtocol | n
 
 export interface PuterRoomMessagePayload {
   id: string;
-  roomKey: string;
+  roomKey?: string;
   sender: string;
   receiver: string;
   chatId?: string;
@@ -237,6 +237,9 @@ export interface PuterRoomMessagePayload {
   timestamp: string;
   partition: 'standard' | 'secure';
   status?: 'sent' | 'delivered' | 'read';
+  type?: string;
+  isMasked?: boolean;
+  reactions?: string[];
 }
 
 /**
@@ -284,20 +287,37 @@ export async function sendPuterRoomMessage(
     status: 'delivered',
   };
 
-  // 1. Puter.js serverless cloud KV submission
+  // 1. Puter.js serverless cloud KV submission to room key AND receiver's direct inbox
   try {
     await puter.kv.set(roomKey, fullPayload);
   } catch (err) {
-    console.warn('[Puter KV] puter.kv.set error:', err);
+    console.warn('[Puter KV] puter.kv.set roomKey warning:', err);
+  }
+
+  try {
+    const inboxKey = `inbox_${fullPayload.receiver}`;
+    await puter.kv.set(inboxKey, fullPayload);
+  } catch (err) {
+    console.warn('[Puter KV] puter.kv.set inboxKey warning:', err);
   }
 
   // 2. Local storage mirror and custom window broadcast
   try {
     localStorage.setItem(`puter_sync_${roomKey}`, JSON.stringify(fullPayload));
+    localStorage.setItem(`puter_sync_inbox_${fullPayload.receiver}`, JSON.stringify(fullPayload));
     window.dispatchEvent(new CustomEvent('puter_room_message', { detail: { roomKey, payload: fullPayload } }));
+    window.dispatchEvent(new CustomEvent('puter_inbox_message', { detail: { receiver: fullPayload.receiver, payload: fullPayload } }));
   } catch {}
 
-  // 3. Multi-device network relay bridge (cross-device physical sync between laptop and mobile viewports)
+  // 3. Multi-device network relay bridge (unified database stream + room relay)
+  try {
+    await fetch('/api/sync/stream', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(fullPayload),
+    });
+  } catch {}
+
   try {
     await fetch('/api/sync/puter-room', {
       method: 'POST',
@@ -305,6 +325,139 @@ export async function sendPuterRoomMessage(
       body: JSON.stringify({ roomKey, payload: fullPayload }),
     });
   } catch {}
+}
+
+/**
+ * Sends a read receipt over the network and Puter KV
+ */
+export async function sendReadReceipt(
+  messageId: string,
+  readBy: string,
+  sender: string
+): Promise<void> {
+  const cleanSender = (sender || '').toLowerCase().trim();
+  const cleanReadBy = (readBy || '').toLowerCase().trim();
+  if (!messageId || !cleanSender) return;
+
+  const payload: PuterRoomMessagePayload = {
+    id: messageId,
+    sender: cleanReadBy,
+    receiver: cleanSender,
+    status: 'read',
+    timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+    type: 'read_receipt',
+    partition: 'secure',
+  };
+
+  try {
+    await fetch('/api/sync/read-receipt', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ messageId, readBy: cleanReadBy, sender: cleanSender }),
+    });
+  } catch {}
+
+  try {
+    const roomKey = formatPuterRoomKey(cleanReadBy, cleanSender);
+    window.dispatchEvent(new CustomEvent('puter_room_message', { detail: { roomKey, payload } }));
+  } catch {}
+}
+
+/**
+ * Global User Inbox Listener: Listens for ALL messages arriving for this user
+ * regardless of which thread is selected, across devices in real time.
+ */
+export function subscribeUserInbox(
+  username: string,
+  email: string | undefined,
+  onMessageReceived: (payload: PuterRoomMessagePayload) => void
+): () => void {
+  const cleanUser = (username || '').toLowerCase().trim();
+  const cleanEmail = (email || '').toLowerCase().trim();
+  const seenMessageIds = new Set<string>();
+
+  const handleNewPayload = (payload: any) => {
+    if (!payload || !payload.id) return;
+    // Allow read receipt updates even if seen
+    if (payload.status === 'read' || payload.type === 'read_receipt') {
+      onMessageReceived(payload as PuterRoomMessagePayload);
+      return;
+    }
+    if (seenMessageIds.has(payload.id)) return;
+    seenMessageIds.add(payload.id);
+    onMessageReceived(payload as PuterRoomMessagePayload);
+  };
+
+  // 1. Puter KV onChange listener on user's personal inbox
+  let puterUserUnsub: any = null;
+  let puterEmailUnsub: any = null;
+  if (cleanUser) {
+    try {
+      puterUserUnsub = puter.kv.onChange(`inbox_${cleanUser}`, (val: any) => {
+        if (val) handleNewPayload(val);
+      });
+    } catch {}
+  }
+  if (cleanEmail) {
+    try {
+      puterEmailUnsub = puter.kv.onChange(`inbox_${cleanEmail}`, (val: any) => {
+        if (val) handleNewPayload(val);
+      });
+    } catch {}
+  }
+
+  // 2. Window and LocalStorage listeners
+  const onInboxEvent = (e: Event) => {
+    const custom = e as CustomEvent;
+    if (custom.detail?.payload) {
+      handleNewPayload(custom.detail.payload);
+    }
+  };
+
+  const onStorageChange = (e: StorageEvent) => {
+    if (
+      (e.key === `puter_sync_inbox_${cleanUser}` || (cleanEmail && e.key === `puter_sync_inbox_${cleanEmail}`)) &&
+      e.newValue
+    ) {
+      try {
+        handleNewPayload(JSON.parse(e.newValue));
+      } catch {}
+    }
+  };
+
+  window.addEventListener('puter_inbox_message', onInboxEvent);
+  window.addEventListener('puter_room_message', onInboxEvent);
+  window.addEventListener('storage', onStorageChange);
+
+  // 3. Fast serverless stream polling: checks /api/sync/stream for this user every 800ms
+  const pollInbox = async () => {
+    try {
+      const url = `/api/sync/stream?username=${encodeURIComponent(cleanUser)}&email=${encodeURIComponent(cleanEmail)}`;
+      const res = await fetch(url);
+      if (res.ok) {
+        const data = await res.json();
+        if (data.messages && Array.isArray(data.messages)) {
+          data.messages.forEach(handleNewPayload);
+        }
+      }
+    } catch {}
+  };
+
+  pollInbox();
+  const interval = setInterval(pollInbox, 800);
+
+  return () => {
+    clearInterval(interval);
+    window.removeEventListener('puter_inbox_message', onInboxEvent);
+    window.removeEventListener('puter_room_message', onInboxEvent);
+    window.removeEventListener('storage', onStorageChange);
+    if (typeof puterUserUnsub === 'function') {
+      try { puterUserUnsub(); } catch {}
+    }
+    if (typeof puterEmailUnsub === 'function') {
+      try { puterEmailUnsub(); } catch {}
+    }
+  };
 }
 
 /**
@@ -322,6 +475,10 @@ export function subscribePuterRoom(
 
   const handleNewPayload = (payload: any) => {
     if (!payload || !payload.id) return;
+    if (payload.status === 'read' || payload.type === 'read_receipt') {
+      onMessageReceived(payload as PuterRoomMessagePayload);
+      return;
+    }
     if (seenMessageIds.has(payload.id)) return;
     seenMessageIds.add(payload.id);
     onMessageReceived(payload as PuterRoomMessagePayload);

@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Timer, EyeOff, CheckCheck, Play, Pause, Volume2, Smile, Heart, ThumbsUp } from 'lucide-react';
+import { Timer, EyeOff, Check, CheckCheck, Play, Pause, Volume2, Smile, Heart, ThumbsUp } from 'lucide-react';
 import { SecretMessage, GestureTriggerProtocol } from '../types';
 
 interface MessageBubbleProps {
@@ -248,8 +248,19 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
               <p className="text-sm leading-relaxed text-slate-100 font-normal">
                 {message.coverText || message.truePayload}
               </p>
-              <div className="flex items-center justify-end gap-1.5 mt-1.5 pt-1 text-[10px] text-zinc-500">
-                <CheckCheck className="w-3 h-3 text-zinc-400" />
+              <div className="flex items-center justify-end gap-1.5 mt-1.5 pt-1 text-[10px] text-zinc-500 font-mono">
+                <span>{message.timestamp}</span>
+                {isUser && (
+                  <span title={message.status === 'read' ? 'Read' : message.status === 'delivered' ? 'Delivered' : 'Sent'}>
+                    {message.status === 'read' ? (
+                      <CheckCheck className="w-3.5 h-3.5 text-cyan-400" />
+                    ) : message.status === 'delivered' ? (
+                      <CheckCheck className="w-3.5 h-3.5 text-zinc-400" />
+                    ) : (
+                      <Check className="w-3.5 h-3.5 text-zinc-500" />
+                    )}
+                  </span>
+                )}
               </div>
             </div>
           ) : isDisplayingRevealed ? (
@@ -302,6 +313,21 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
               <p className="text-sm tracking-tight text-rose-100 leading-relaxed selection:bg-rose-500/30">
                 {message.truePayload}
               </p>
+
+              <div className="flex items-center justify-end gap-1.5 mt-1.5 pt-1 text-[10px] text-zinc-500 font-mono">
+                <span>{message.timestamp}</span>
+                {isUser && (
+                  <span title={message.status === 'read' ? 'Read' : message.status === 'delivered' ? 'Delivered' : 'Sent'}>
+                    {message.status === 'read' ? (
+                      <CheckCheck className="w-3.5 h-3.5 text-cyan-400" />
+                    ) : message.status === 'delivered' ? (
+                      <CheckCheck className="w-3.5 h-3.5 text-zinc-400" />
+                    ) : (
+                      <Check className="w-3.5 h-3.5 text-zinc-500" />
+                    )}
+                  </span>
+                )}
+              </div>
             </div>
           ) : (
             /* Case 3: Ordinary Masked Cover Text View */
@@ -310,8 +336,19 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
                 {message.coverText}
               </p>
 
-              <div className="flex items-center justify-end gap-1.5 mt-1.5 pt-1 text-[10px] text-zinc-500">
-                <CheckCheck className="w-3 h-3 text-cyan-400" />
+              <div className="flex items-center justify-end gap-1.5 mt-1.5 pt-1 text-[10px] text-zinc-500 font-mono">
+                <span>{message.timestamp}</span>
+                {isUser && (
+                  <span title={message.status === 'read' ? 'Read' : message.status === 'delivered' ? 'Delivered' : 'Sent'}>
+                    {message.status === 'read' ? (
+                      <CheckCheck className="w-3.5 h-3.5 text-cyan-400" />
+                    ) : message.status === 'delivered' ? (
+                      <CheckCheck className="w-3.5 h-3.5 text-zinc-400" />
+                    ) : (
+                      <Check className="w-3.5 h-3.5 text-zinc-500" />
+                    )}
+                  </span>
+                )}
               </div>
             </div>
           )}

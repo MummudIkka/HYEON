@@ -60,8 +60,8 @@ export const ChatRoom: React.FC<ChatRoomProps> = ({
   onOpenNetworkInspector,
   onOpenApiKeyGuide,
 }) => {
-  // Secondary Key State (Unlocks the Real Messaging Board)
-  const [isUnlocked, setIsUnlocked] = useState(false);
+  // Secondary Key State (Unlocks the Real Messaging Board - default unlocked in Secure Enclave)
+  const [isUnlocked, setIsUnlocked] = useState(true);
   const [secondaryKeyInput, setSecondaryKeyInput] = useState('');
   const [keyError, setKeyError] = useState(false);
   const [showKeyBar, setShowKeyBar] = useState(false);
@@ -227,15 +227,15 @@ export const ChatRoom: React.FC<ChatRoomProps> = ({
       const result = await generateSteganoCover(payload, activePersona, displayedCoverHistory);
 
       const newMsg: SecretMessage = {
-        id: `sec-${Date.now()}`,
+        id: `sec-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
         chatId: thread.id,
         sender: 'user',
         coverText: result.coverText,
         truePayload: payload,
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-        status: 'delivered',
+        status: 'sent',
         urgencyLevel: payload.length > 50 ? 'high' : 'medium',
-        isMasked: true,
+        isMasked: hideMessage,
         reactions: [],
       };
 
