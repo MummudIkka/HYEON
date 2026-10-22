@@ -1,0 +1,46 @@
+[
+  {
+    "id": "sub-default-1",
+    "username": "operator",
+    "email": "operator@mchat.network",
+    "duressPassword": "decoy9999",
+    "normalPassword": "standard1234",
+    "securePassword": "secure0429",
+    "includeDecoyPartition": true,
+    "includeStandardPartition": true,
+    "createdAt": "2026-10-22T09:38:55.633Z"
+  },
+  {
+    "id": "sub-default-2",
+    "username": "founder",
+    "email": "founder@mchat.network",
+    "duressPassword": "decoy9999",
+    "normalPassword": "standard1234",
+    "securePassword": "secure0429",
+    "includeDecoyPartition": true,
+    "includeStandardPartition": true,
+    "createdAt": "2026-10-22T09:38:55.634Z"
+  },
+  {
+    "id": "sub-sandbox-test_sender-1792661941737",
+    "username": "test_sender",
+    "email": "test_sender@mchat.network",
+    "duressPassword": "decoy9999",
+    "normalPassword": "standard1234",
+    "securePassword": "secure0429",
+    "includeDecoyPartition": true,
+    "includeStandardPartition": true,
+    "createdAt": "2026-10-22T09:39:01.737Z"
+  },
+  {
+    "id": "sub-sandbox-test_recipient-1792661941737",
+    "username": "test_recipient",
+    "email": "test_recipient@mchat.network",
+    "duressPassword": "decoy9999",
+    "normalPassword": "standard1234",
+    "securePassword": "secure0429",
+    "includeDecoyPartition": true,
+    "includeStandardPartition": true,
+    "createdAt": "2026-10-22T09:39:01.737Z"
+  }
+]

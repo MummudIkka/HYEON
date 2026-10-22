@@ -477,7 +477,21 @@ export default function App() {
     };
 
     setThreads(prev => [newThread, ...prev]);
-    setSelectedChatId(newThread.id);
+    // Register contact in backend contacts schema table
+    try {
+      await fetch('/api/contacts/add', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          username: currentUsername,
+          contactUsername: cleanRecipient,
+          contactEmail: `${cleanRecipient}@mchat.network`,
+          maskedName: contactData.name,
+          tone: contactData.behavioralInstructions,
+          sampleStyle: contactData.sampleStyle,
+        }),
+      });
+    } catch {}
 
     // Send the chat request to server so recipient can be notified and prompted
     try {
