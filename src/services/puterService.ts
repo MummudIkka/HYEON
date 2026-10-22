@@ -228,6 +228,10 @@ export async function loadUserGestureRules(): Promise<GestureTriggerProtocol | n
 export interface PuterRoomMessagePayload {
   id: string;
   roomKey?: string;
+  sender_id?: string;
+  recipient_id?: string;
+  cover_message?: string;
+  secret_payload?: string;
   sender: string;
   receiver: string;
   chatId?: string;
@@ -273,18 +277,28 @@ export async function sendPuterRoomMessage(
   messagePayload: Partial<PuterRoomMessagePayload>
 ): Promise<void> {
   const roomKey = formatPuterRoomKey(sender, receiver);
+  const cleanSender = String(sender).trim().toLowerCase();
+  const cleanReceiver = String(receiver).trim().toLowerCase();
+  const coverMsg = String(messagePayload.cover_message || messagePayload.coverText || messagePayload.text || '').trim();
+  const secretPayload = String(messagePayload.secret_payload || messagePayload.truePayload || '').trim();
+
+  // Core structured JSON payload targeting our active message storage table
   const fullPayload: PuterRoomMessagePayload = {
     id: messagePayload.id || `msg-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
     roomKey,
-    sender: String(sender).trim().toLowerCase(),
-    receiver: String(receiver).trim().toLowerCase(),
+    sender_id: cleanSender,
+    recipient_id: cleanReceiver,
+    cover_message: coverMsg,
+    secret_payload: secretPayload,
+    sender: cleanSender,
+    receiver: cleanReceiver,
     chatId: messagePayload.chatId,
-    coverText: messagePayload.coverText,
-    truePayload: messagePayload.truePayload,
-    text: messagePayload.text || messagePayload.truePayload || messagePayload.coverText,
+    coverText: coverMsg,
+    truePayload: secretPayload,
+    text: messagePayload.text || coverMsg || secretPayload,
     timestamp: messagePayload.timestamp || new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
     partition: messagePayload.partition || 'secure',
-    status: 'delivered',
+    status: messagePayload.status || 'delivered',
   };
 
   // 1. Puter.js serverless cloud KV submission to room key AND receiver's direct inbox
@@ -309,14 +323,22 @@ export async function sendPuterRoomMessage(
     window.dispatchEvent(new CustomEvent('puter_inbox_message', { detail: { receiver: fullPayload.receiver, payload: fullPayload } }));
   } catch {}
 
-  // 3. Multi-device network relay bridge (unified database stream + room relay)
+  // 3. Multi-device network relay bridge: Execute real-time table push query
   try {
-    await fetch('/api/sync/stream', {
+    await fetch('/api/messages/send', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(fullPayload),
     });
-  } catch {}
+  } catch {
+    try {
+      await fetch('/api/sync/stream', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(fullPayload),
+      });
+    } catch {}
+  }
 
   try {
     await fetch('/api/sync/puter-room', {

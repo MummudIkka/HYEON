@@ -98,9 +98,9 @@ export default function App() {
   const [acceptedContacts, setAcceptedContacts] = useState<string[]>(() => {
     try {
       const cached = localStorage.getItem('mchat_accepted_contacts');
-      return cached ? JSON.parse(cached) : ['rahul', 'jordan', 'alex', 'soccer'];
+      return cached ? JSON.parse(cached) : ['operator', 'founder', 'rahul', 'jordan', 'alex', 'soccer'];
     } catch {
-      return ['rahul', 'jordan', 'alex', 'soccer'];
+      return ['operator', 'founder', 'rahul', 'jordan', 'alex', 'soccer'];
     }
   });
 
@@ -132,6 +132,22 @@ export default function App() {
         }
       })
       .catch(() => {});
+  }, [userProfile]);
+
+  // Synchronize steganographic target thread recipient with current logged in session
+  useEffect(() => {
+    const currentUsername = (userProfile?.username || 'operator').toLowerCase();
+    const peer = currentUsername === 'operator' ? 'founder' : 'operator';
+    setThreads(prev => prev.map(t => {
+      if (t.isSteganoTarget) {
+        return {
+          ...t,
+          senderIdentifier: currentUsername,
+          recipientIdentifier: t.recipientIdentifier && t.recipientIdentifier !== currentUsername ? t.recipientIdentifier : peer,
+        };
+      }
+      return t;
+    }));
   }, [userProfile]);
 
   // Actively poll for incoming chat requests addressed to current user's real username or email
@@ -199,14 +215,19 @@ export default function App() {
           return;
         }
 
-        // 2. Check if sender is an unknown account
+        // 2. Check if sender matches an established thread or counterpart peer
         const matchingThread = threads.find(t => 
           (t.recipientIdentifier && t.recipientIdentifier.toLowerCase() === cleanSender) ||
           t.contactName.toLowerCase() === cleanSender ||
+          (t.isSteganoTarget && (cleanSender === defaultPeer || cleanSender === 'operator' || cleanSender === 'founder')) ||
           t.id === incoming.chatId
         );
 
-        const isKnown = acceptedContacts.includes(cleanSender) || !!matchingThread;
+        const isKnown = acceptedContacts.includes(cleanSender) || 
+          cleanSender === defaultPeer || 
+          cleanSender === 'operator' || 
+          cleanSender === 'founder' || 
+          !!matchingThread;
 
         if (!isKnown) {
           // Unknown account! Prompt whether to Accept or Reject & Block
@@ -215,11 +236,11 @@ export default function App() {
             fromRealUsername: sender,
             fromRealEmail: incoming.senderEmail || '',
             toIdentifier: currentUsername,
-            senderFakeName: sender,
+            senderFakeName: 'Unknown Contact',
             senderTone: 'Direct Contact',
-            senderSample: incoming.coverText || incoming.text || '',
-            initialCoverText: incoming.coverText || incoming.text || 'Encrypted transmission initiated',
-            initialSecretPayload: incoming.truePayload || incoming.text || '',
+            senderSample: incoming.cover_message || incoming.coverText || incoming.text || '',
+            initialCoverText: incoming.cover_message || incoming.coverText || incoming.text || 'Encrypted transmission initiated',
+            initialSecretPayload: incoming.secret_payload || incoming.truePayload || incoming.text || '',
             status: 'pending',
             createdAt: new Date().toISOString(),
           });
@@ -227,14 +248,21 @@ export default function App() {
         }
 
         const effectiveChatId = matchingThread ? matchingThread.id : (incoming.chatId || `sec-thread-${cleanSender}`);
+        const effectiveCover = String(incoming.cover_message !== undefined ? incoming.cover_message : (incoming.coverText !== undefined ? incoming.coverText : (incoming.text || 'Message received'))).trim();
+        const effectivePayload = String(incoming.secret_payload !== undefined ? incoming.secret_payload : (incoming.truePayload !== undefined ? incoming.truePayload : (incoming.text || '')));
 
         const incomingMsg: SecretMessage = {
           id: incoming.id,
           chatId: effectiveChatId,
           sender: 'contact',
+          senderIdentifier: cleanSender,
           receiver: currentUsername,
-          coverText: incoming.coverText || incoming.text || 'Message received',
-          truePayload: incoming.truePayload || incoming.text || '',
+          sender_id: cleanSender,
+          recipient_id: currentUsername,
+          cover_message: effectiveCover,
+          secret_payload: effectivePayload,
+          coverText: effectiveCover,
+          truePayload: effectivePayload,
           timestamp: incoming.timestamp || new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
           status: 'delivered',
           urgencyLevel: 'medium',
@@ -256,6 +284,7 @@ export default function App() {
           const existingThread = prev.find(
             t => t.id === effectiveChatId ||
                  (t.recipientIdentifier && t.recipientIdentifier.toLowerCase() === cleanSender) ||
+                 (t.isSteganoTarget && (cleanSender === defaultPeer || cleanSender === 'operator' || cleanSender === 'founder')) ||
                  t.contactName.toLowerCase() === cleanSender
           );
 
@@ -264,6 +293,7 @@ export default function App() {
               if (t.id === existingThread.id) {
                 return {
                   ...t,
+                  recipientIdentifier: t.recipientIdentifier || cleanSender,
                   lastMessage: incomingMsg.coverText,
                   lastTimestamp: incomingMsg.timestamp,
                 };
@@ -272,10 +302,11 @@ export default function App() {
             });
           }
 
-          // Dynamically instantiate thread for real-person incoming sender
+          // Dynamically instantiate thread for real-person incoming sender with masked persona
           const newThread: ChatThread = {
             id: effectiveChatId,
-            contactName: sender,
+            contactName: 'Covered Contact',
+            masked_name: 'Covered Contact',
             recipientIdentifier: cleanSender,
             senderIdentifier: currentUsername,
             avatarSeed: cleanSender.replace(/[^a-z0-9]/g, '') || 'contact',
@@ -287,7 +318,7 @@ export default function App() {
             decoyMessages: [],
             category: 'direct',
             persona: {
-              displayName: sender,
+              displayName: 'Covered Contact',
               relationship: 'Authenticated Network Peer',
               traits: 'Direct transmission partner',
               location: 'Remote Node',
@@ -431,6 +462,7 @@ export default function App() {
     const newThread: ChatThread = {
       id: threadId,
       contactName: contactData.name,
+      masked_name: contactData.name || 'Alex',
       recipientIdentifier: cleanRecipient,
       senderIdentifier: currentUsername,
       avatarSeed: contactData.name.toLowerCase().replace(/[^a-z0-9]/g, '') || 'contact',
@@ -514,6 +546,7 @@ export default function App() {
     const newThread: ChatThread = {
       id: threadId,
       contactName: maskingConfig.fakeUsername,
+      masked_name: maskingConfig.fakeUsername || 'Alex',
       recipientIdentifier: cleanSender,
       senderIdentifier: currentUsername,
       connectedRequestId: request.id,
@@ -681,56 +714,75 @@ export default function App() {
 
   // Secure Message Handler (Real Messaging Board in Enclave)
   const handleSendSecretMessage = async (newMsg: SecretMessage) => {
-    setSecretMessages(prev => [...prev, newMsg]);
+    const activeThread = threads.find(t => t.id === newMsg.chatId);
+    const currentUsername = (userProfile?.username || 'operator').toLowerCase();
+    const defaultPeer = currentUsername === 'operator' ? 'founder' : 'operator';
+    const targetRecipient = (activeThread?.recipientIdentifier || (activeThread?.isSteganoTarget ? defaultPeer : activeThread?.contactName) || defaultPeer).trim().toLowerCase();
+
+    // Re-Engineer Cross-Device Message Transmission:
+    // Package payload as a structured JSON object containing core properties:
+    // {
+    //   "sender_id": currentSessionUser,
+    //   "recipient_id": activeChatPartnerID,
+    //   "cover_message": generatedMundaneCoverTextString,
+    //   "secret_payload": trueEncryptedMessagePayloadText
+    // }
+    const transmissionPayload = {
+      sender_id: currentUsername,
+      recipient_id: targetRecipient,
+      cover_message: newMsg.coverText,
+      secret_payload: newMsg.truePayload,
+      id: newMsg.id,
+      chatId: newMsg.chatId,
+      sender: currentUsername,
+      senderIdentifier: currentUsername,
+      receiver: targetRecipient,
+      coverText: newMsg.coverText,
+      truePayload: newMsg.truePayload,
+      timestamp: newMsg.timestamp,
+      status: newMsg.status || 'sent',
+      partition: 'secure' as const,
+      isMasked: newMsg.isMasked !== false,
+    };
+
+    // Execute a real-time table push query targeting our active message storage table
+    try {
+      await fetch('/api/messages/send', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(transmissionPayload),
+      });
+    } catch {
+      try {
+        await fetch('/api/sync/stream', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(transmissionPayload),
+        });
+      } catch {}
+    }
+
+    // Broadcast across Puter.js serverless cloud KV relay
+    if (targetRecipient) {
+      await sendPuterRoomMessage(currentUsername, targetRecipient, transmissionPayload);
+    }
+
+    setSecretMessages(prev => {
+      if (prev.some(m => m.id === newMsg.id)) return prev;
+      return [...prev, { ...newMsg, status: newMsg.status || 'sent', senderIdentifier: currentUsername, receiver: targetRecipient }];
+    });
+
     setThreads(prev => prev.map(t => {
       if (t.id === newMsg.chatId) {
         return {
           ...t,
+          recipientIdentifier: t.recipientIdentifier || targetRecipient,
           lastMessage: newMsg.coverText,
           lastTimestamp: newMsg.timestamp,
         };
       }
       return t;
     }));
-
-    const activeThread = threads.find(t => t.id === newMsg.chatId);
-    const currentUsername = userProfile?.username || 'operator';
-    const targetRecipient = (activeThread?.recipientIdentifier || activeThread?.contactName || '').trim();
-
-    // 2. Enforce Strict Cross-Device Syncing Over Puter.js:
-    // Format the cloud data sync path string to explicitly map out both active session participants dynamically:
-    // puter.kv.set('room_' + Math.min(sender, receiver) + '_' + Math.max(sender, receiver), messagePayloadObject)
-    if (targetRecipient) {
-      await sendPuterRoomMessage(currentUsername, targetRecipient, {
-        id: newMsg.id,
-        chatId: newMsg.chatId,
-        sender: currentUsername,
-        receiver: targetRecipient,
-        coverText: newMsg.coverText,
-        truePayload: newMsg.truePayload,
-        timestamp: newMsg.timestamp,
-        status: 'delivered',
-        partition: 'secure',
-      });
-      // Mark as delivered in local state once transmitted over the network
-      setSecretMessages(prev => prev.map(m => m.id === newMsg.id ? { ...m, status: 'delivered' } : m));
-    }
-
-    // Broadcast through sync bus as network fallback
-    try {
-      await fetch('/api/sync/message', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          id: newMsg.id,
-          chatId: newMsg.chatId,
-          sender: currentUsername,
-          coverText: newMsg.coverText,
-          secretPayload: newMsg.truePayload,
-          timestamp: newMsg.timestamp,
-        }),
-      });
-    } catch {}
 
     // 1. Eliminate LLM Interception in Secure Chat:
     // Locate the text transmission handler within the Secure Chat Enclave. Implement a strict validation check on the targeted recipient's 'username' state parameter.
@@ -902,9 +954,12 @@ export default function App() {
               secretMessages={secretMessages.filter(m => {
                 if (m.chatId === selectedThread.id) return true;
                 const contactId = (selectedThread.recipientIdentifier || selectedThread.contactName || '').toLowerCase();
-                const mSender = (m.sender || '').toLowerCase();
+                const defaultPeer = (userProfile?.username || 'operator').toLowerCase() === 'operator' ? 'founder' : 'operator';
+                const mSender = (m.senderIdentifier || (m.sender !== 'user' ? m.sender : '') || '').toLowerCase();
                 const mReceiver = (m.receiver || '').toLowerCase();
-                return contactId && (mSender === contactId || mReceiver === contactId);
+                if (contactId && (mSender === contactId || mReceiver === contactId)) return true;
+                if (selectedThread.isSteganoTarget && (mSender === defaultPeer || mReceiver === defaultPeer)) return true;
+                return false;
               })}
               onBackToDashboard={() => setSelectedChatId('')}
               onSendSecretMessage={handleSendSecretMessage}

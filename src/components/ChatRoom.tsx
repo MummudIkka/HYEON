@@ -100,6 +100,51 @@ export const ChatRoom: React.FC<ChatRoomProps> = ({
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
+  // Secure Username Masking Filter:
+  // Enforces a strict masking filter: Look up the user-defined 'masked_name' parameter currently assigned
+  // to that contact profile block inside the active chat configuration.
+  // Stop directly rendering the recipient's raw account username or email string on screen.
+  // If a masked persona is established, render that fake name exclusively on the chat portal title bar.
+  // If none is found, default the view string to an anonymous placeholder layout to prevent real-world identity exposure.
+  const getMaskedTitle = (): string => {
+    const rawRecipient = (thread.recipientIdentifier || '').trim().toLowerCase();
+
+    const isExposedRawIdentity = (str?: string): boolean => {
+      if (!str) return true;
+      const clean = str.trim().toLowerCase();
+      if (!clean) return true;
+      if (clean.includes('@')) return true; // raw email exposure
+      if (rawRecipient && clean === rawRecipient) return true; // raw recipient username exposure
+      if (clean === 'founder' || clean === 'operator') return true; // default accounts exposure
+      if (clean.startsWith('sec-') || clean.startsWith('std-') || clean.startsWith('req-')) return true;
+      return false;
+    };
+
+    // 1. Look up user-defined 'masked_name' parameter in active chat configuration
+    if (thread.masked_name && !isExposedRawIdentity(thread.masked_name)) {
+      return thread.masked_name.trim();
+    }
+
+    // 2. Check established masked persona displayName
+    if (thread.persona?.displayName && !isExposedRawIdentity(thread.persona.displayName)) {
+      return thread.persona.displayName.trim();
+    }
+    if (persona?.displayName && !isExposedRawIdentity(persona.displayName)) {
+      return persona.displayName.trim();
+    }
+
+    // 3. Check contactName if not exposed raw account string
+    if (thread.contactName && !isExposedRawIdentity(thread.contactName)) {
+      return thread.contactName.trim();
+    }
+
+    // 4. Default to anonymous placeholder layout
+    return 'Anonymous Contact';
+  };
+
+  const maskedPortalTitle = getMaskedTitle();
+  const avatarInitial = maskedPortalTitle.charAt(0).toUpperCase();
+
   // Auto scroll
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -208,12 +253,14 @@ export const ChatRoom: React.FC<ChatRoomProps> = ({
     setSecondaryKeyInput('');
   };
 
-  // Handle Sending Message in Enclave View: Steganographic Masking Engine is mandatory default background engine
+  // Handle Sending Message in Enclave View: Form submission handler linked to input and primary Send button
   const handleSendSecretMessage = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!secretInputText.trim() || isGeneratingCover) return;
 
     const payload = secretInputText.trim();
+    setSecretInputText('');
+
     // Capture the full array history of the last 5 'cover_message' strings currently displayed on the viewport screen layout
     const displayedCoverHistory: string[] = [
       ...thread.decoyMessages.map(d => d.text),
@@ -226,22 +273,93 @@ export const ChatRoom: React.FC<ChatRoomProps> = ({
       const activePersona = thread.persona || persona;
       const result = await generateSteganoCover(payload, activePersona, displayedCoverHistory);
 
-      const newMsg: SecretMessage = {
-        id: `sec-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
+      // Re-Engineer Cross-Device Message Transmission:
+      // Completely remove isolated local state arrays that only append messages to current device viewport.
+      // Configure an asynchronous database integration loop targeting our active message storage table.
+      const currentSessionUser = thread.senderIdentifier || 
+        (typeof localStorage !== 'undefined' && (() => {
+          try {
+            return JSON.parse(localStorage.getItem('mchat_user_profile') || '{}')?.username;
+          } catch { return ''; }
+        })()) || 'operator';
+      const defaultPeer = currentSessionUser.toLowerCase() === 'operator' ? 'founder' : 'operator';
+      const activeChatPartnerID = thread.recipientIdentifier || 
+        (thread.isSteganoTarget ? defaultPeer : (thread.contactName || defaultPeer));
+
+      const generatedMundaneCoverTextString = result.coverText;
+      const trueEncryptedMessagePayloadText = payload;
+
+      // Package payload as structured JSON object containing core properties
+      const corePayload = {
+        sender_id: currentSessionUser,
+        recipient_id: activeChatPartnerID,
+        cover_message: generatedMundaneCoverTextString,
+        secret_payload: trueEncryptedMessagePayloadText,
+      };
+
+      const msgId = `sec-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
+      const timestampString = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+
+      const fullMessageRecord: SecretMessage = {
+        ...corePayload,
+        id: msgId,
         chatId: thread.id,
         sender: 'user',
-        coverText: result.coverText,
-        truePayload: payload,
-        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        senderIdentifier: currentSessionUser,
+        receiver: activeChatPartnerID,
+        coverText: generatedMundaneCoverTextString,
+        truePayload: trueEncryptedMessagePayloadText,
+        timestamp: timestampString,
         status: 'sent',
         urgencyLevel: payload.length > 50 ? 'high' : 'medium',
         isMasked: hideMessage,
         reactions: [],
       };
 
-      onSendSecretMessage(newMsg);
+      // Execute a real-time table push query targeting our active message storage table
+      try {
+        await fetch('/api/messages/send', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            ...corePayload,
+            id: msgId,
+            chatId: thread.id,
+            sender: currentSessionUser,
+            receiver: activeChatPartnerID,
+            coverText: generatedMundaneCoverTextString,
+            truePayload: trueEncryptedMessagePayloadText,
+            timestamp: timestampString,
+            status: 'sent',
+            partition: 'secure',
+            isMasked: hideMessage,
+          }),
+        });
+      } catch {
+        try {
+          await fetch('/api/sync/stream', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              ...corePayload,
+              id: msgId,
+              chatId: thread.id,
+              sender: currentSessionUser,
+              receiver: activeChatPartnerID,
+              coverText: generatedMundaneCoverTextString,
+              truePayload: trueEncryptedMessagePayloadText,
+              timestamp: timestampString,
+              status: 'sent',
+              partition: 'secure',
+              isMasked: hideMessage,
+            }),
+          });
+        } catch {}
+      }
+
+      onSendSecretMessage(fullMessageRecord);
     } catch (err) {
-      console.error('Failed to mask payload:', err);
+      console.error('Failed to transmit masked payload:', err);
     } finally {
       setIsGeneratingCover(false);
     }
@@ -402,21 +520,26 @@ export const ChatRoom: React.FC<ChatRoomProps> = ({
             className="relative cursor-pointer group"
             title="Click to view contact info"
           >
-            <div className="w-10 h-10 rounded-full flex items-center justify-center font-bold text-sm border bg-[#161a25] border-[#242b3b] text-zinc-300 group-hover:border-cyan-500/50 transition-colors">
-              {persona.displayName.charAt(0)}
+            <div className="w-10 h-10 rounded-full flex items-center justify-center font-bold text-sm border bg-[#161a25] border-[#242b3b] text-cyan-300 group-hover:border-cyan-500/50 transition-colors">
+              {avatarInitial}
             </div>
             <span className="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-emerald-500 border-2 border-[#0b0e15]" />
           </div>
 
-          {/* Contact Name & Clean Status (Details hidden until deliberately requested) */}
+          {/* Contact Name & Clean Status (Strictly masked fake name or anonymous placeholder) */}
           <div 
             onClick={() => setShowProfileModal(true)}
             className="cursor-pointer group"
             title="Click to view contact info"
           >
-            <h2 className="font-semibold text-sm text-white tracking-tight group-hover:text-cyan-300 transition-colors">
-              {persona.displayName}
-            </h2>
+            <div className="flex items-center gap-2">
+              <h2 className="font-semibold text-sm text-white tracking-tight group-hover:text-cyan-300 transition-colors">
+                {maskedPortalTitle}
+              </h2>
+              <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-cyan-500/10 text-cyan-400 border border-cyan-500/20 uppercase tracking-wider">
+                Masked
+              </span>
+            </div>
             <div className="flex items-center gap-1.5 text-xs text-zinc-400">
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
               <span>Online</span>
@@ -846,7 +969,7 @@ export const ChatRoom: React.FC<ChatRoomProps> = ({
         isOpen={isQrModalOpen}
         onClose={() => setIsQrModalOpen(false)}
         roomId={thread.id}
-        roomName={persona.displayName}
+        roomName={maskedPortalTitle}
       />
 
       {/* Deliberate Profile Details Modal (Shown only when explicitly asked) */}
@@ -869,11 +992,11 @@ export const ChatRoom: React.FC<ChatRoomProps> = ({
             <div className="p-5 space-y-4 text-xs">
               <div className="flex items-center gap-3 pb-3 border-b border-[#1a2130]">
                 <div className="w-12 h-12 rounded-full bg-[#1b2234] border border-[#28334d] flex items-center justify-center font-bold text-base text-cyan-300">
-                  {persona.displayName.charAt(0)}
+                  {avatarInitial}
                 </div>
                 <div>
-                  <h4 className="font-semibold text-sm text-white">{persona.displayName}</h4>
-                  <p className="text-zinc-400 text-[11px]">Active contact</p>
+                  <h4 className="font-semibold text-sm text-white">{maskedPortalTitle}</h4>
+                  <p className="text-zinc-400 text-[11px]">Masked persona contact</p>
                 </div>
               </div>
 

@@ -38,7 +38,12 @@ export interface SecretMessage {
   id: string;
   chatId: string;
   sender: 'user' | 'contact' | string;
-  receiver?: string;
+  senderIdentifier?: string; // real sender username or ID
+  receiver?: string;         // real recipient username or ID
+  sender_id?: string;
+  recipient_id?: string;
+  cover_message?: string;
+  secret_payload?: string;
   coverText: string;
   truePayload: string;
   timestamp: string;
@@ -83,6 +88,7 @@ export interface ChatRequest {
 export interface ChatThread {
   id: string;
   contactName: string; // The FAKE USERNAME / COVER PROFILE NAME (displayed in UI)
+  masked_name?: string; // User-defined masked persona name assigned to that contact profile block
   recipientIdentifier?: string; // Real username or email, strictly hidden from active chat UI
   senderIdentifier?: string;
   connectedRequestId?: string;

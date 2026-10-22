@@ -44,6 +44,9 @@ export const INITIAL_CHAT_THREADS: ChatThread[] = [
   {
     id: 'chat-rahul',
     contactName: 'Rahul',
+    masked_name: 'Rahul',
+    recipientIdentifier: 'founder',
+    senderIdentifier: 'operator',
     roleOrBio: 'College roommate & sports buddy',
     avatarSeed: 'rahul',
     lastMessage: 'yo you watching the match tonight? let me know',
@@ -93,6 +96,7 @@ export const INITIAL_CHAT_THREADS: ChatThread[] = [
   {
     id: 'chat-sarah',
     contactName: 'Mom (Sarah)',
+    masked_name: 'Mom (Sarah)',
     roleOrBio: 'Family · Home Chat',
     avatarSeed: 'sarah',
     lastMessage: 'Let me know if you need anything from the farmer market!',
@@ -127,6 +131,7 @@ export const INITIAL_CHAT_THREADS: ChatThread[] = [
   {
     id: 'chat-jordan',
     contactName: 'Jordan Vance',
+    masked_name: 'Jordan Vance',
     roleOrBio: 'Calculus II · Campus Study Partner',
     avatarSeed: 'jordan',
     lastMessage: 'Awesome, chapter 4 problem set done. See you in class!',
@@ -161,6 +166,7 @@ export const INITIAL_CHAT_THREADS: ChatThread[] = [
   {
     id: 'chat-alex',
     contactName: 'Alex Rivera',
+    masked_name: 'Alex Rivera',
     roleOrBio: 'Design Lead · Sprint 14 Sync',
     avatarSeed: 'alex',
     lastMessage: 'Shared the updated Figma link in Slack, check the dark palette',
@@ -195,6 +201,7 @@ export const INITIAL_CHAT_THREADS: ChatThread[] = [
   {
     id: 'chat-soccer',
     contactName: 'City League Field B',
+    masked_name: 'City League Field B',
     roleOrBio: 'Weekend Soccer · Team Roster',
     avatarSeed: 'soccer',
     lastMessage: 'Match moved to 11:00 AM due to wet field condition',
