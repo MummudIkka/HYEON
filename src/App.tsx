@@ -1,1068 +1,540 @@
-import React, { useState, useEffect } from 'react';
-import { OnboardingScreen } from './components/OnboardingScreen';
-import { LockScreen } from './components/LockScreen';
-import { Dashboard } from './components/Dashboard';
-import { ChatRoom } from './components/ChatRoom';
-import { DecoyChatView } from './components/DecoyChatView';
-import { StandardMessagingView } from './components/StandardMessagingView';
-import { PersonaConfigModal } from './components/PersonaConfigModal';
-import { NetworkInspectorModal } from './components/NetworkInspectorModal';
-import { ApiKeyModal } from './components/ApiKeyModal';
-import { IncomingChatRequestModal } from './components/IncomingChatRequestModal';
+import React, { useState, useEffect, useRef } from 'react';
 import { 
-  DEFAULT_PERSONA, 
-  DEFAULT_SETTINGS, 
-  INITIAL_CHAT_THREADS, 
-  INITIAL_SECRET_MESSAGES 
-} from './data/mockData';
-import { 
-  AuthRoutingProfile, 
-  ChatRequest,
-  ChatThread, 
-  PersonaConfig, 
-  ProtocolSettings, 
-  SecretMessage,
-  UserProfile 
-} from './types';
-import { fetchConfigStatus, generateSteganoCover } from './services/geminiService';
-import { 
-  loadUserGestureRules, 
-  sendPuterRoomMessage, 
-  subscribePuterRoom, 
-  subscribeUserInbox,
-  sendReadReceipt,
-  isRealWorldNetworkUser 
-} from './services/puterService';
-import { enclaveMemoryManager } from './utils/enclaveMemoryManager';
-import { supabase, MessageRowPayload } from './services/supabaseClient';
-import { ShieldCheck, Lock } from 'lucide-react';
+  Lock, 
+  Unlock, 
+  Send, 
+  Eye, 
+  EyeOff, 
+  Shield, 
+  Sparkles, 
+  Terminal, 
+  LogOut, 
+  Key, 
+  Radio, 
+  Check, 
+  Copy, 
+  ArrowRight,
+  Cpu,
+  Layers
+} from 'lucide-react';
+import { supabase, SupabaseMessagePayload } from './services/supabaseClient';
+import { generateSteganoCover } from './services/geminiService';
+import { PersonaConfig } from './types';
+
+const DEFAULT_PERSONA: PersonaConfig = {
+  displayName: 'Alex',
+  relationship: 'Friend & longtime colleague',
+  traits: 'Casual, interested in sports, tech, coffee & weekend plans',
+  location: 'Metro Node',
+  writingStyle: 'Casual texting style, natural everyday flow',
+  backgroundDossier: 'Works in software, meets for weekend coffee and badminton',
+};
 
 export default function App() {
-  // Check if onboarding is completed from persistent client storage
-  const [hasCompletedOnboarding, setHasCompletedOnboarding] = useState<boolean>(() => {
-    return localStorage.getItem('mchat_onboarding_completed') === 'true';
-  });
+  // -------------------------------------------------------------
+  // 1. BASELINE SINGLE-ROOM ARCHITECTURE & LOCAL IN-MEMORY GATEWAY
+  // -------------------------------------------------------------
+  const [isAuthenticated, setIsAuthenticated] = useState<boolean>(false);
+  const [localUsernameState, setLocalUsernameState] = useState<string>('operator');
+  const [passwordInput, setPasswordInput] = useState<string>('');
+  const [usernameInput, setUsernameInput] = useState<string>('operator');
+  const [authError, setAuthError] = useState<string | null>(null);
 
-  // Persistent User Profile & Partition Traits
-  const [userProfile, setUserProfile] = useState<UserProfile | null>(() => {
-    const cached = localStorage.getItem('mchat_user_profile');
-    if (cached) {
-      try { return JSON.parse(cached); } catch {}
-    }
-    return null;
-  });
+  // -------------------------------------------------------------
+  // 2. REAL-TIME DATA PIPELINE & MESSAGE STREAM STATE
+  // -------------------------------------------------------------
+  const [messages, setMessages] = useState<SupabaseMessagePayload[]>([]);
+  const [revealedIds, setRevealedIds] = useState<Record<string, boolean>>({});
+  const [copiedId, setCopiedId] = useState<string | null>(null);
 
-  // Gateway Routing Profile: Mandatory Onboarding Blocker if not completed
-  const [authProfile, setAuthProfile] = useState<AuthRoutingProfile>(() => {
-    const isDone = localStorage.getItem('mchat_onboarding_completed') === 'true';
-    return isDone ? 'locked' : 'onboarding';
-  });
+  // -------------------------------------------------------------
+  // 3. TEXT COMPOSER & SERVERLESS LLM MASKING STATE
+  // -------------------------------------------------------------
+  const [secretInputText, setSecretInputText] = useState<string>('');
+  const [isGeneratingCover, setIsGeneratingCover] = useState<boolean>(false);
+  const [lastCoverPreview, setLastCoverPreview] = useState<string | null>(null);
 
-  // Protocol Settings
-  const [settings, setSettings] = useState<ProtocolSettings>(DEFAULT_SETTINGS);
-  const [persona, setPersona] = useState<PersonaConfig>(DEFAULT_PERSONA);
+  // -------------------------------------------------------------
+  // 4. INDEPENDENT "HIDE MESSAGE" TYPOGRAPHY SWITCH
+  // -------------------------------------------------------------
+  const [isHideMessageOn, setIsHideMessageOn] = useState<boolean>(false);
 
-  // Secure Enclave Operational Chat Tables (Usual chats shown on home page, real secure chat completely blank initially)
-  const [threads, setThreads] = useState<ChatThread[]>(INITIAL_CHAT_THREADS);
-  const [selectedChatId, setSelectedChatId] = useState<string>(() => INITIAL_CHAT_THREADS.length > 0 ? INITIAL_CHAT_THREADS[0].id : '');
-  const [secretMessages, setSecretMessages] = useState<SecretMessage[]>(INITIAL_SECRET_MESSAGES);
+  const messagesEndRef = useRef<HTMLDivElement>(null);
 
-  // Volatile Memory Scrub Audit Tracking
-  const [lastPurgeInfo, setLastPurgeInfo] = useState<{ timestamp: number | null; purgedBytes: number }>({
-    timestamp: null,
-    purgedBytes: 0,
-  });
-
-  // Incoming Chat Request & Cover Profile Configuration State
-  const [pendingIncomingRequest, setPendingIncomingRequest] = useState<ChatRequest | null>(null);
-
-  // Modals for Secure Enclave
-  const [isPersonaModalOpen, setIsPersonaModalOpen] = useState(false);
-  const [isNetworkModalOpen, setIsNetworkModalOpen] = useState(false);
-  const [isApiKeyModalOpen, setIsApiKeyModalOpen] = useState(false);
-
-  // Gemini Free Tier Status
-  const [geminiConfigured, setGeminiConfigured] = useState(false);
-  const [modelName, setModelName] = useState('gemini-3.8-flash');
-
-  // Permanently Blocked Users List (Loaded from localStorage & synced with server)
-  const [blockedUsers, setBlockedUsers] = useState<string[]>(() => {
-    try {
-      const cached = localStorage.getItem('mchat_blocked_users');
-      return cached ? JSON.parse(cached) : [];
-    } catch {
-      return [];
-    }
-  });
-
-  // Accepted Contacts List (Loaded from localStorage)
-  const [acceptedContacts, setAcceptedContacts] = useState<string[]>(() => {
-    try {
-      const cached = localStorage.getItem('mchat_accepted_contacts');
-      return cached ? JSON.parse(cached) : ['operator', 'founder', 'rahul', 'jordan', 'alex', 'soccer'];
-    } catch {
-      return ['operator', 'founder', 'rahul', 'jordan', 'alex', 'soccer'];
-    }
-  });
-
-  // Fetch API status, load Puter.js serverless KV gesture rules, and sync blocked users on mount
+  // Scroll viewport down when new messages append
   useEffect(() => {
-    fetchConfigStatus().then(status => {
-      setGeminiConfigured(status.geminiConfigured);
-      setModelName(status.model);
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [messages, isGeneratingCover]);
+
+  // Append incoming message row directly to the monolithic viewport canvas
+  const appendBubbleToViewport = (newRow: SupabaseMessagePayload) => {
+    if (!newRow) return;
+    setMessages((prev) => {
+      // Prevent duplicate rendering
+      if (newRow.id && prev.some((m) => m.id === newRow.id)) {
+        return prev;
+      }
+      return [...prev, newRow];
     });
+  };
 
-    loadUserGestureRules().then(rules => {
-      if (rules) {
-        setSettings(prev => ({
-          ...prev,
-          gesture_trigger_protocol: rules,
-          microGestureType: rules.mode === 'interaction' && (rules.action === 'double-click' || rules.action === 'double-tap')
-            ? 'double-tap'
-            : 'long-press',
-        }));
-      }
-    });
-
-    const currentUsername = userProfile?.username || 'operator';
-    fetch(`/api/blocked-users?user=${encodeURIComponent(currentUsername)}`)
-      .then(res => res.json())
-      .then(data => {
-        if (data.blocked && Array.isArray(data.blocked)) {
-          setBlockedUsers(prev => [...new Set([...prev, ...data.blocked])]);
-        }
-      })
-      .catch(() => {});
-  }, [userProfile]);
-
-  // Synchronize steganographic target thread recipient with current logged in session
+  // -------------------------------------------------------------
+  // 5. DIRECT SUPABASE REAL-TIME SUBSCRIBER & INITIAL TABLE FETCH
+  // -------------------------------------------------------------
   useEffect(() => {
-    const currentUsername = (userProfile?.username || 'operator').toLowerCase();
-    const peer = currentUsername === 'operator' ? 'founder' : 'operator';
-    setThreads(prev => prev.map(t => {
-      if (t.isSteganoTarget) {
-        return {
-          ...t,
-          senderIdentifier: currentUsername,
-          recipientIdentifier: t.recipientIdentifier && t.recipientIdentifier !== currentUsername ? t.recipientIdentifier : peer,
-        };
-      }
-      return t;
-    }));
-  }, [userProfile]);
+    if (!isAuthenticated) return;
 
-  // Actively poll for incoming chat requests addressed to current user's real username or email
-  useEffect(() => {
-    if (authProfile !== 'secure' && authProfile !== 'standard' && authProfile !== 'locked') return;
-
-    const currentUsername = userProfile?.username || 'operator';
-    const currentEmail = userProfile?.email || '';
-
-    const checkPendingRequests = async () => {
-      try {
-        const res = await fetch(`/api/chat-requests/pending?user=${encodeURIComponent(currentUsername)}&email=${encodeURIComponent(currentEmail)}`);
-        const data = await res.json();
-        if (data.requests && Array.isArray(data.requests) && data.requests.length > 0) {
-          // Find the first pending request not created by ourselves and NOT from a blocked user
-          const incoming = data.requests.find((r: ChatRequest) => {
-            const sender = (r.fromRealEmail || r.fromRealUsername || '').toLowerCase();
-            return sender !== currentUsername.toLowerCase() &&
-              sender !== currentEmail.toLowerCase() &&
-              !blockedUsers.includes(sender);
-          });
-          if (incoming) {
-            setPendingIncomingRequest(incoming);
-          }
+    // Load initial message history from shared messages table
+    supabase
+      .from('messages')
+      .select()
+      .then(({ data }) => {
+        if (data && Array.isArray(data)) {
+          setMessages(
+            data.map((m: any) => ({
+              id: m.id,
+              sender_name: m.sender_name || m.sender || m.sender_email || 'Anonymous',
+              cover_message: m.cover_message !== undefined ? m.cover_message : (m.coverText || m.text || ''),
+              secret_payload: m.secret_payload !== undefined ? m.secret_payload : (m.truePayload || ''),
+              created_at: m.created_at || m.timestamp || new Date().toISOString(),
+              timestamp: m.timestamp || new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+            }))
+          );
         }
-      } catch (err) {
-        // Silently handle transient errors
-      }
-    };
-
-    checkPendingRequests();
-    const interval = setInterval(checkPendingRequests, 3000);
-    return () => clearInterval(interval);
-  }, [authProfile, userProfile, blockedUsers]);
-
-  // Universal Real-Time Broadcast Listeners for Unknown Users & New Contacts
-  // Application-wide global real-time subscription channel using the Supabase Realtime .channel() instance
-  // The channel monitors the 'messages' table for native INSERT events.
-  // Filters and matches "recipient_email" column value with currently logged-in user's email address.
-  // The instant a database insert query executes on ANY device targeting their email, the listener triggers
-  // an immediate UI update on the recipient's screen without requiring page refreshes or preexisting contact connections.
-  useEffect(() => {
-    if (authProfile !== 'secure') return;
-    const currentUserEmail = (userProfile?.email || 'operator@mchat.network').trim().toLowerCase();
-    const defaultPeerEmail = currentUserEmail === 'operator@mchat.network' ? 'founder@mchat.network' : 'operator@mchat.network';
-
-    const activeThread = threads.find(t => t.id === selectedChatId) || (threads.length > 0 ? threads[0] : null);
-    const targetRecipient = (activeThread?.recipient_email || activeThread?.recipientIdentifier || activeThread?.contactName || defaultPeerEmail).trim().toLowerCase();
-
-    // Handler for any incoming message from the serverless network stream or Supabase Realtime
-    const handleIncomingMessage = (incoming: any) => {
-      if (!incoming) return;
-
-      // Handle Read Receipts: If the other user read our message
-      if (incoming.type === 'read_receipt' || incoming.status === 'read') {
-        setSecretMessages(prev => prev.map(m => {
-          if (m.id === incoming.id) {
-            return { ...m, status: 'read' };
-          }
-          return m;
-        }));
-        return;
-      }
-
-      const senderEmail = String(incoming.sender_email || incoming.sender_id || incoming.sender || '').trim().toLowerCase();
-      const recipientEmail = String(incoming.recipient_email || incoming.recipient_id || incoming.receiver || '').trim().toLowerCase();
-
-      // Ignore messages sent by ourselves
-      if (senderEmail === currentUserEmail) {
-        return;
-      }
-
-      // Drop if sender is permanently blocked
-      if (blockedUsers.includes(senderEmail)) {
-        return;
-      }
-
-      const effectiveCover = String(
-        incoming.cover_message !== undefined ? incoming.cover_message : 
-        (incoming.coverText !== undefined ? incoming.coverText : (incoming.text || 'Message received'))
-      ).trim();
-      const effectivePayload = String(
-        incoming.secret_payload !== undefined ? incoming.secret_payload : 
-        (incoming.truePayload !== undefined ? incoming.truePayload : (incoming.text || ''))
-      );
-
-      const msgId = incoming.id || `msg-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
-      const timestamp = incoming.timestamp || new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-
-      // Check if this sender matches an established thread
-      setThreads(prev => {
-        const matchingThread = prev.find(t => 
-          (t.recipient_email && t.recipient_email.toLowerCase() === senderEmail) ||
-          (t.recipientIdentifier && t.recipientIdentifier.toLowerCase() === senderEmail) ||
-          t.contactName.toLowerCase() === senderEmail ||
-          (t.isSteganoTarget && (
-            (senderEmail === 'founder@mchat.network' && currentUserEmail === 'operator@mchat.network') ||
-            (senderEmail === 'operator@mchat.network' && currentUserEmail === 'founder@mchat.network') ||
-            senderEmail === 'founder' || senderEmail === 'operator'
-          )) ||
-          t.id === incoming.chatId
-        );
-
-        const effectiveChatId = matchingThread ? matchingThread.id : (incoming.chatId || `sec-thread-${senderEmail.replace(/[^a-z0-9]/g, '-')}`);
-
-        const incomingMsg: SecretMessage = {
-          id: msgId,
-          chatId: effectiveChatId,
-          sender: 'contact',
-          senderIdentifier: senderEmail,
-          sender_email: senderEmail,
-          receiver: currentUserEmail,
-          recipient_email: currentUserEmail,
-          sender_id: senderEmail,
-          recipient_id: currentUserEmail,
-          cover_message: effectiveCover,
-          secret_payload: effectivePayload,
-          coverText: effectiveCover,
-          truePayload: effectivePayload,
-          timestamp,
-          status: 'delivered',
-          urgencyLevel: 'medium',
-          isMasked: incoming.isMasked !== false,
-          reactions: incoming.reactions || [],
-        };
-
-        // If user is currently viewing this conversation, dispatch read receipt
-        if (selectedChatId === effectiveChatId) {
-          sendReadReceipt(msgId, currentUserEmail, senderEmail);
-        }
-
-        setSecretMessages(prevMsgs => {
-          if (prevMsgs.some(m => m.id === incomingMsg.id)) return prevMsgs;
-          return [...prevMsgs, incomingMsg];
-        });
-
-        if (matchingThread) {
-          return prev.map(t => {
-            if (t.id === matchingThread.id) {
-              return {
-                ...t,
-                recipientIdentifier: senderEmail,
-                recipient_email: senderEmail,
-                lastMessage: incomingMsg.coverText,
-                lastTimestamp: incomingMsg.timestamp,
-              };
-            }
-            return t;
-          });
-        }
-
-        // Unknown sender or new email contact:
-        // Automatically instantiate the thread and immediately render the inbound cover text bubble!
-        const derivedMaskedName = senderEmail.includes('@') ? senderEmail.split('@')[0] : senderEmail;
-        const capitalizedName = derivedMaskedName.charAt(0).toUpperCase() + derivedMaskedName.slice(1);
-
-        const newThread: ChatThread = {
-          id: effectiveChatId,
-          contactName: capitalizedName,
-          masked_name: capitalizedName,
-          recipientIdentifier: senderEmail,
-          recipient_email: senderEmail,
-          senderIdentifier: currentUserEmail,
-          sender_email: currentUserEmail,
-          avatarSeed: senderEmail.replace(/[^a-z0-9]/g, '') || 'contact',
-          roleOrBio: 'Direct Real-Time Enclave Link',
-          lastMessage: incomingMsg.coverText,
-          lastTimestamp: incomingMsg.timestamp,
-          unreadCount: 0,
-          isSteganoTarget: true,
-          decoyMessages: [],
-          category: 'direct',
-          persona: {
-            displayName: capitalizedName,
-            relationship: 'Secure Contact',
-            traits: 'Direct transmission partner',
-            location: 'Remote Node',
-            writingStyle: 'Direct message',
-            backgroundDossier: 'Authenticated real-time peer',
-          },
-        };
-
-        // Auto-select newly created conversation thread so recipient immediately sees the chat bubble
-        setSelectedChatId(curr => curr || effectiveChatId);
-
-        return [newThread, ...prev];
       });
-    };
 
-    // 1. Supabase Realtime .channel() subscription monitoring 'messages' table for native INSERT events
-    const supabaseChannel = supabase
-      .channel(`messages-${currentUserEmail}`)
+    // Active client-side subscriber listening to shared table via public_room channel
+    const subscription = supabase
+      .channel('public_room')
       .on(
         'postgres_changes',
-        {
-          event: 'INSERT',
-          schema: 'public',
-          table: 'messages',
-          filter: `recipient_email=eq.${currentUserEmail}`,
-        },
+        { event: 'INSERT', schema: 'public', table: 'messages' },
         (payload) => {
-          if (payload?.new) {
-            handleIncomingMessage(payload.new);
-          }
+          appendBubbleToViewport(payload.new);
         }
       )
       .subscribe();
 
-    // 2. Puter.js / Local relay fallback subscribers
-    const cleanupInbox = subscribeUserInbox(currentUserEmail, currentUserEmail, handleIncomingMessage);
-    const cleanupActive = subscribePuterRoom(currentUserEmail, targetRecipient, handleIncomingMessage);
-
     return () => {
-      supabaseChannel.unsubscribe();
-      cleanupInbox();
-      cleanupActive();
+      subscription.unsubscribe();
     };
-  }, [authProfile, userProfile, selectedChatId, blockedUsers]);
+  }, [isAuthenticated]);
 
-  // Dispatch read receipts when actively viewing a conversation in secure enclave
-  useEffect(() => {
-    if (!selectedChatId || authProfile !== 'secure') return;
-    const currentUsername = userProfile?.username || 'operator';
-    const activeThread = threads.find(t => t.id === selectedChatId);
-    if (!activeThread) return;
-    const contactId = (activeThread.recipientIdentifier || activeThread.contactName || '').toLowerCase();
+  // -------------------------------------------------------------
+  // AUTHENTICATION HANDLERS (Local In-Memory Evaluation)
+  // -------------------------------------------------------------
+  const handleAuthenticate = (e: React.FormEvent) => {
+    e.preventDefault();
+    setAuthError(null);
 
-    secretMessages.forEach(m => {
-      const isThisThread = m.chatId === selectedChatId || 
-        (m.sender && m.sender.toLowerCase() === contactId);
-      if (isThisThread && m.sender !== 'user' && m.status !== 'read') {
-        sendReadReceipt(m.id, currentUsername, contactId);
-      }
-    });
-  }, [selectedChatId, authProfile, secretMessages, threads, userProfile]);
+    const cleanUser = usernameInput.trim();
+    const cleanPass = passwordInput.trim();
 
-  /**
-   * Complete memory wipe of true message variables from temporary runtime cache (RAM)
-   * whenever exiting the Secure Enclave to prevent cross-contamination.
-   */
-  const executeStrictEnclaveWipe = () => {
-    if (authProfile === 'secure') {
-      const purgeResult = enclaveMemoryManager.purgeEnclaveRam(secretMessages);
-      setLastPurgeInfo({
-        timestamp: Date.now(),
-        purgedBytes: purgeResult.purgedBytes,
-      });
-      // Zero out state reference in React RAM
-      setSecretMessages([]);
+    if (!cleanUser) {
+      setAuthError('Please specify a valid Username.');
+      return;
     }
-  };
-
-  /**
-   * Router Transition Handler
-   * Enforces strict state separation and memory isolation between the three routing profiles.
-   */
-  const handleAuthenticate = (targetProfile: Exclude<AuthRoutingProfile, 'locked' | 'onboarding'>) => {
-    if (authProfile === 'secure') {
-      executeStrictEnclaveWipe();
-    }
-    setAuthProfile(targetProfile);
-  };
-
-  const handleLockApp = () => {
-    executeStrictEnclaveWipe();
-    setAuthProfile('locked');
-  };
-
-  // Onboarding Completion Handler
-  const handleOnboardingComplete = (createdUser: UserProfile) => {
-    setUserProfile(createdUser);
-    setHasCompletedOnboarding(true);
-    setAuthProfile('locked');
-  };
-
-  /**
-   * Add Contact & Start Conversation
-   * Accepts recipient's real username or email to start chatting immediately.
-   */
-  const handleAddEnclaveContact = async (contactData: { 
-    recipientIdentifier: string;
-    name: string; 
-    behavioralInstructions: string; 
-    sampleStyle: string 
-  }) => {
-    const cleanRecipient = contactData.recipientIdentifier.trim().toLowerCase();
-    const currentUsername = userProfile?.username || 'operator';
-
-    // If recipient was previously blocked, unblock them since user explicitly initiated chat
-    if (blockedUsers.includes(cleanRecipient)) {
-      setBlockedUsers(prev => {
-        const next = prev.filter(u => u !== cleanRecipient);
-        localStorage.setItem('mchat_blocked_users', JSON.stringify(next));
-        return next;
-      });
-      try {
-        await fetch('/api/blocked-users/unblock', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ blocker: currentUsername, unblocked: cleanRecipient }),
-        });
-      } catch {}
-    }
-
-    // Add to accepted contacts
-    setAcceptedContacts(prev => {
-      const next = [...new Set([...prev, cleanRecipient])];
-      localStorage.setItem('mchat_accepted_contacts', JSON.stringify(next));
-      return next;
-    });
-
-    // Check if thread with this recipient already exists
-    const existingThread = threads.find(
-      t => (t.recipientIdentifier && t.recipientIdentifier.toLowerCase() === cleanRecipient) ||
-           t.contactName.toLowerCase() === cleanRecipient
-    );
-
-    if (existingThread) {
-      setSelectedChatId(existingThread.id);
+    if (!cleanPass) {
+      setAuthError('Please enter the Master Password.');
       return;
     }
 
-    const newPersona: PersonaConfig = {
-      displayName: contactData.name, // Display Name
-      relationship: 'Covered Contact',
-      traits: contactData.behavioralInstructions,
-      location: 'Relay Network',
-      writingStyle: contactData.sampleStyle,
-      backgroundDossier: `Cover Profile: ${contactData.behavioralInstructions}`,
-    };
-
-    const currentUserEmail = (userProfile?.email || 'operator@mchat.network').toLowerCase();
-    const cleanRecipientEmail = cleanRecipient.includes('@') 
-      ? cleanRecipient 
-      : (cleanRecipient === 'founder' ? 'founder@mchat.network' : (cleanRecipient === 'operator' ? 'operator@mchat.network' : `${cleanRecipient}@mchat.network`));
-
-    const threadId = `sec-th-${Date.now()}`;
-    const newThread: ChatThread = {
-      id: threadId,
-      contactName: contactData.name,
-      masked_name: contactData.name || 'Alex',
-      recipientIdentifier: cleanRecipientEmail,
-      recipient_email: cleanRecipientEmail,
-      senderIdentifier: currentUserEmail,
-      sender_email: currentUserEmail,
-      avatarSeed: contactData.name.toLowerCase().replace(/[^a-z0-9]/g, '') || 'contact',
-      roleOrBio: contactData.behavioralInstructions,
-      lastMessage: 'Steganographic session initialized',
-      lastTimestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-      unreadCount: 0,
-      isSteganoTarget: true,
-      decoyMessages: [],
-      category: 'direct',
-      persona: newPersona,
-    };
-
-    setThreads(prev => [newThread, ...prev]);
-    setSelectedChatId(threadId);
-    // Register contact in backend contacts schema table
-    try {
-      await fetch('/api/contacts/add', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          username: currentUsername,
-          contactUsername: cleanRecipient,
-          contactEmail: `${cleanRecipient}@mchat.network`,
-          maskedName: contactData.name,
-          tone: contactData.behavioralInstructions,
-          sampleStyle: contactData.sampleStyle,
-        }),
-      });
-    } catch {}
-
-    // Send the chat request to server so recipient can be notified and prompted
-    try {
-      await fetch('/api/chat-requests/send', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          fromRealUsername: currentUsername,
-          fromRealEmail: userProfile?.email || '',
-          toIdentifier: cleanRecipient,
-          senderFakeName: contactData.name,
-          senderTone: contactData.behavioralInstructions,
-          senderSample: contactData.sampleStyle,
-          initialCoverText: contactData.sampleStyle || 'Hey! Let me know when you are free.',
-          initialSecretPayload: 'Secure steganographic session established.',
-        }),
-      });
-    } catch (e) {
-      console.warn('Failed to dispatch request to recipient:', e);
-    }
+    // Authenticate session in memory (RAM), mount the primary chat canvas
+    setLocalUsernameState(cleanUser);
+    setIsAuthenticated(true);
+    setPasswordInput('');
   };
 
-  /**
-   * Recipient accepts incoming chat request:
-   * Adds sender to accepted contacts and opens the thread.
-   */
-  const handleAcceptIncomingRequest = async (
-    request: ChatRequest,
-    maskingConfig: { fakeUsername: string; tone: string; sampleStyle: string }
-  ) => {
-    const cleanSender = (request.fromRealEmail || request.fromRealUsername || 'unknown').toLowerCase();
-    const currentUsername = userProfile?.username || 'operator';
+  const handleLockSession = () => {
+    // Purge session variables from React RAM and return to gateway overlay
+    setIsAuthenticated(false);
+    setPasswordInput('');
+    setSecretInputText('');
+    setRevealedIds({});
+  };
 
-    // Mark as accepted contact
-    setAcceptedContacts(prev => {
-      const next = [...new Set([...prev, cleanSender])];
-      localStorage.setItem('mchat_accepted_contacts', JSON.stringify(next));
-      return next;
-    });
+  // -------------------------------------------------------------
+  // MESSAGE TRANSMISSION HANDLER (Supabase Insert + LLM Masking)
+  // -------------------------------------------------------------
+  const handleSendMessage = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trueSensitiveMessageInputText = secretInputText.trim();
+    if (!trueSensitiveMessageInputText || isGeneratingCover) return;
+
+    setSecretInputText('');
+    setIsGeneratingCover(true);
 
     try {
-      await fetch('/api/chat-requests/accept', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          requestId: request.id,
-          recipientFakeName: maskingConfig.fakeUsername,
-          recipientTone: maskingConfig.tone,
-          recipientSample: maskingConfig.sampleStyle,
-        }),
-      });
+      // 1. Serverless LLM text translation engine warps secret into mundane cover sentence
+      const recentCovers = messages.map((m) => m.cover_message).slice(-5);
+      const llmResult = await generateSteganoCover(
+        trueSensitiveMessageInputText,
+        DEFAULT_PERSONA,
+        recentCovers
+      );
+      const generatedMundaneCoverTextString = llmResult.coverText;
+      setLastCoverPreview(generatedMundaneCoverTextString);
+
+      // 2. Direct Supabase Data Pipeline: execute asynchronous insert query targeting live 'messages' table
+      await supabase.from('messages').insert([
+        {
+          sender_name: localUsernameState,
+          cover_message: generatedMundaneCoverTextString,
+          secret_payload: trueSensitiveMessageInputText,
+        },
+      ]);
     } catch (err) {
-      console.warn('Failed to accept chat request on server:', err);
-    }
-
-    const threadId = request.id || `sec-thread-${cleanSender}`;
-    const newPersona: PersonaConfig = {
-      displayName: maskingConfig.fakeUsername,
-      relationship: 'Covered Contact',
-      traits: maskingConfig.tone,
-      location: 'Relay Network',
-      writingStyle: maskingConfig.sampleStyle,
-      backgroundDossier: `Cover Profile: ${maskingConfig.tone}`,
-    };
-
-    const newThread: ChatThread = {
-      id: threadId,
-      contactName: maskingConfig.fakeUsername,
-      masked_name: maskingConfig.fakeUsername || 'Alex',
-      recipientIdentifier: cleanSender,
-      senderIdentifier: currentUsername,
-      connectedRequestId: request.id,
-      avatarSeed: maskingConfig.fakeUsername.toLowerCase().replace(/[^a-z0-9]/g, '') || 'contact',
-      roleOrBio: maskingConfig.tone,
-      lastMessage: request.initialCoverText || 'Chat accepted and connected',
-      lastTimestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-      unreadCount: 0,
-      isSteganoTarget: true,
-      decoyMessages: [],
-      category: 'direct',
-      persona: newPersona,
-    };
-
-    setThreads(prev => {
-      const withoutExisting = prev.filter(t => t.id !== threadId && t.recipientIdentifier?.toLowerCase() !== cleanSender);
-      return [newThread, ...withoutExisting];
-    });
-
-    if (request.initialCoverText) {
-      const initMsg: SecretMessage = {
-        id: `msg-${Date.now()}`,
-        chatId: threadId,
-        sender: 'contact',
-        coverText: request.initialCoverText,
-        truePayload: request.initialSecretPayload || request.initialPayload || 'Initial handshake transmission verified.',
-        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-        status: 'delivered',
-        urgencyLevel: 'medium',
-        isMasked: true,
-      };
-      setSecretMessages(prev => {
-        if (prev.some(m => m.id === initMsg.id)) return prev;
-        return [...prev, initMsg];
-      });
-    }
-
-    setSelectedChatId(threadId);
-    setPendingIncomingRequest(null);
-  };
-
-  /**
-   * Recipient rejects incoming chat request:
-   * The messages sent from that particular user are blocked always.
-   */
-  const handleRejectIncomingRequest = async (request: ChatRequest) => {
-    const sender = (request.fromRealEmail || request.fromRealUsername || 'unknown').toLowerCase();
-    const currentUsername = userProfile?.username || 'operator';
-
-    // 1. Permanently block this sender
-    setBlockedUsers(prev => {
-      const next = [...new Set([...prev, sender])];
-      localStorage.setItem('mchat_blocked_users', JSON.stringify(next));
-      return next;
-    });
-
-    // 2. Remove any messages and threads from this blocked sender always
-    setSecretMessages(prev => prev.filter(m => {
-      const s = (m.sender || '').toLowerCase();
-      const r = (m.receiver || '').toLowerCase();
-      return s !== sender && r !== sender;
-    }));
-
-    setThreads(prev => prev.filter(t => {
-      const r = (t.recipientIdentifier || '').toLowerCase();
-      const c = t.contactName.toLowerCase();
-      return r !== sender && c !== sender;
-    }));
-
-    // 3. Sync to server backend
-    try {
-      await fetch('/api/blocked-users/block', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          blocker: currentUsername,
-          blocked: sender,
-        }),
-      });
-
-      if (request.id) {
-        await fetch('/api/chat-requests/reject', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            requestId: request.id,
-            blockerUsername: currentUsername,
-          }),
-        });
-      }
-    } catch (e) {
-      console.warn('Failed to register block on server:', e);
-    }
-
-    // 4. Dismiss prompt
-    setPendingIncomingRequest(null);
-  };
-
-  /**
-   * Unblock a previously blocked user
-   */
-  const handleUnblockUser = async (targetUsername: string) => {
-    const cleanTarget = targetUsername.toLowerCase();
-    const currentUsername = userProfile?.username || 'operator';
-
-    setBlockedUsers(prev => {
-      const next = prev.filter(u => u !== cleanTarget);
-      localStorage.setItem('mchat_blocked_users', JSON.stringify(next));
-      return next;
-    });
-
-    try {
-      await fetch('/api/blocked-users/unblock', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          blocker: currentUsername,
-          unblocked: cleanTarget,
-        }),
-      });
-    } catch (e) {
-      console.warn('Failed to unblock on server:', e);
+      console.error('[Transmission Error]:', err);
+    } finally {
+      setIsGeneratingCover(false);
     }
   };
 
-  // Update Permanent Partition Traits in settings
-  const handleUpdatePartitions = async (includeDecoy: boolean, includeStandard: boolean) => {
-    if (!userProfile) return;
-    const updated = {
-      ...userProfile,
-      includeDecoyPartition: includeDecoy,
-      includeStandardPartition: includeStandard,
-    };
-    setUserProfile(updated);
-    localStorage.setItem('mchat_user_profile', JSON.stringify(updated));
-
-    try {
-      await fetch('/api/subs/update-partitions', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          username: userProfile.username,
-          includeDecoyPartition: includeDecoy,
-          includeStandardPartition: includeStandard,
-        }),
-      });
-    } catch (e) {
-      console.warn('Failed to sync partition update to server:', e);
-    }
-  };
-
-  // Message Reactions Toggle (Visible in both masked and secret states)
-  const handleToggleReaction = (messageId: string, emoji: string) => {
-    setSecretMessages(prev => prev.map(m => {
-      if (m.id === messageId) {
-        const existing = m.reactions || [];
-        const next = existing.includes(emoji)
-          ? existing.filter(e => e !== emoji)
-          : [...existing, emoji];
-        return { ...m, reactions: next };
-      }
-      return m;
+  const toggleSecretReveal = (id?: string) => {
+    if (!id) return;
+    setRevealedIds((prev) => ({
+      ...prev,
+      [id]: !prev[id],
     }));
   };
 
-  // Secure Message Handler (Real Messaging Board in Enclave)
-  const handleSendSecretMessage = async (newMsg: SecretMessage) => {
-    const activeThread = threads.find(t => t.id === newMsg.chatId);
-    const currentUserEmail = (userProfile?.email || 'operator@mchat.network').toLowerCase();
-    const defaultPeerEmail = currentUserEmail === 'operator@mchat.network' ? 'founder@mchat.network' : 'operator@mchat.network';
-    let targetRecipientEmail = (
-      activeThread?.recipient_email || 
-      activeThread?.recipientIdentifier || 
-      (activeThread?.isSteganoTarget ? defaultPeerEmail : activeThread?.contactName) || 
-      defaultPeerEmail
-    ).trim().toLowerCase();
-
-    if (targetRecipientEmail === 'founder') targetRecipientEmail = 'founder@mchat.network';
-    if (targetRecipientEmail === 'operator') targetRecipientEmail = 'operator@mchat.network';
-    if (!targetRecipientEmail.includes('@')) targetRecipientEmail = `${targetRecipientEmail}@mchat.network`;
-
-    const transmissionPayload = {
-      sender_email: currentUserEmail,
-      recipient_email: targetRecipientEmail,
-      cover_message: newMsg.coverText,
-      secret_payload: newMsg.truePayload,
-      id: newMsg.id,
-      chatId: newMsg.chatId,
-      sender: currentUserEmail,
-      senderIdentifier: currentUserEmail,
-      receiver: targetRecipientEmail,
-      recipientIdentifier: targetRecipientEmail,
-      coverText: newMsg.coverText,
-      truePayload: newMsg.truePayload,
-      timestamp: newMsg.timestamp,
-      status: 'delivered' as const,
-      partition: 'secure' as const,
-      isMasked: newMsg.isMasked !== false,
-    };
-
-    // Database insert query targeting shared messages table on Supabase
-    try {
-      await supabase.from('messages').insert({
-        sender_email: currentUserEmail,
-        recipient_email: targetRecipientEmail,
-        cover_message: newMsg.coverText,
-        secret_payload: newMsg.truePayload,
-        id: newMsg.id,
-        chat_id: newMsg.chatId,
-        status: 'delivered',
-        timestamp: newMsg.timestamp,
-      });
-    } catch {}
-
-    // Broadcast across Puter.js serverless cloud KV relay
-    if (targetRecipientEmail) {
-      await sendPuterRoomMessage(currentUserEmail, targetRecipientEmail, transmissionPayload);
-    }
-
-    setSecretMessages(prev => {
-      if (prev.some(m => m.id === newMsg.id)) return prev;
-      return [...prev, { 
-        ...newMsg, 
-        status: 'delivered', 
-        senderIdentifier: currentUserEmail, 
-        sender_email: currentUserEmail, 
-        receiver: targetRecipientEmail,
-        recipient_email: targetRecipientEmail 
-      }];
-    });
-
-    setThreads(prev => prev.map(t => {
-      if (t.id === newMsg.chatId) {
-        return {
-          ...t,
-          recipientIdentifier: targetRecipientEmail,
-          recipient_email: targetRecipientEmail,
-          lastMessage: newMsg.coverText,
-          lastTimestamp: newMsg.timestamp,
-        };
-      }
-      return t;
-    }));
-
-    // Check if target is a real network account
-    const isRealAccount = 
-      targetRecipientEmail === 'founder@mchat.network' ||
-      targetRecipientEmail === 'operator@mchat.network' ||
-      targetRecipientEmail === 'founder' ||
-      targetRecipientEmail === 'operator' ||
-      (await isRealWorldNetworkUser(targetRecipientEmail));
-
-    if (isRealAccount) {
-      console.log(`[Secure Enclave] Active real account '${targetRecipientEmail}' verified. Background LLM counter-chat completely blocked. Operating strictly as real-person communication channel.`);
-      return;
-    }
-
-    // Simulated responsive persona reply for standalone mock personas when NOT chatting with a real network user
-    if (activeThread && activeThread.persona && !activeThread.recipientIdentifier) {
-      const targetPersona = activeThread.persona;
-      const recentCovers = secretMessages.map(m => m.coverText).slice(-5);
-      setTimeout(async () => {
-        try {
-          const coverRes = await generateSteganoCover(
-            `Reply naturally to: "${newMsg.truePayload}"`,
-            targetPersona,
-            recentCovers
-          );
-          const replyMsg: SecretMessage = {
-            id: `reply-${Date.now()}`,
-            chatId: newMsg.chatId,
-            sender: 'contact',
-            coverText: coverRes.coverText,
-            truePayload: `Acknowledged: "${newMsg.truePayload}". Secure link maintained.`,
-            timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-            status: 'delivered',
-            urgencyLevel: 'medium',
-            isMasked: true,
-          };
-          setSecretMessages(prev => [...prev, replyMsg]);
-          setThreads(prev => prev.map(t => {
-            if (t.id === newMsg.chatId) {
-              return {
-                ...t,
-                lastMessage: replyMsg.coverText,
-                lastTimestamp: replyMsg.timestamp,
-              };
-            }
-            return t;
-          }));
-        } catch {}
-      }, 2500);
-    }
+  const copySecretToClipboard = (id: string, text: string) => {
+    navigator.clipboard.writeText(text);
+    setCopiedId(id);
+    setTimeout(() => setCopiedId(null), 2000);
   };
 
-  const handleSendDecoyMessage = (text: string) => {
-    const newDecoy = {
-      id: `decoy-${Date.now()}`,
-      sender: 'user' as const,
-      text,
-      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-      status: 'delivered' as const,
-    };
-
-    setThreads(prev => prev.map(t => {
-      if (t.id === selectedChatId) {
-        return {
-          ...t,
-          decoyMessages: [...t.decoyMessages, newDecoy],
-          lastMessage: text,
-          lastTimestamp: newDecoy.timestamp,
-        };
-      }
-      return t;
-    }));
-  };
-
-  const selectedThread = threads.find(t => t.id === selectedChatId) || (threads.length > 0 ? threads[0] : null);
-
-  // ==========================================
-  // VIEW LAYER 1: PRE-APP ONBOARDING SCREEN
-  // Mandatory gateway blocker before loading the primary application routing gate.
-  // Never displays email collection interface again once completed.
-  // ==========================================
-  if (authProfile === 'onboarding') {
+  // -------------------------------------------------------------
+  // VIEWPORT OVERLAY: SIMPLE INITIAL LOCKSCREEN / GATEWAY
+  // -------------------------------------------------------------
+  if (!isAuthenticated) {
     return (
-      <OnboardingScreen onComplete={handleOnboardingComplete} />
-    );
-  }
+      <div className="min-h-screen w-full bg-[#08090d] text-slate-100 flex flex-col items-center justify-center p-4 sm:p-6 select-none font-sans relative overflow-hidden">
+        {/* Subtle Background Ambience Grid */}
+        <div 
+          className="absolute inset-0 opacity-[0.035] pointer-events-none"
+          style={{
+            backgroundImage: 'radial-gradient(#ffffff 1px, transparent 1px)',
+            backgroundSize: '24px 24px',
+          }}
+        />
 
-  // ==========================================
-  // VIEW LAYER 2: PRIMARY ROUTING GATEWAY (LOGIN & RECOVERY)
-  // Strictly a direct Login Interface collecting only Username and Password,
-  // branching cleanly into Decoy, Standard, or Secure Enclave.
-  // ==========================================
-  if (authProfile === 'locked') {
-    return (
-      <LockScreen
-        onAuthenticate={handleAuthenticate}
-        userProfile={userProfile}
-        onUpdateUserProfile={setUserProfile}
-        lastPurgeInfo={lastPurgeInfo}
-      />
-    );
-  }
+        <div className="w-full max-w-sm z-10 flex flex-col items-center text-center">
+          {/* Emblem Icon */}
+          <div className="w-16 h-16 rounded-2xl bg-[#0f121a] border border-[#1b212f] flex items-center justify-center mb-4 shadow-2xl relative">
+            <div className="absolute inset-0 rounded-2xl bg-cyan-500/10 blur-xl opacity-60 pointer-events-none" />
+            <Lock className="w-7 h-7 text-cyan-400 relative z-10" />
+          </div>
 
-  // ==========================================
-  // VIEW LAYER 3: DECOY CHAT PARTITION
-  // ==========================================
-  if (authProfile === 'decoy') {
-    return (
-      <DecoyChatView onLockApp={handleLockApp} />
-    );
-  }
+          <h1 className="text-2xl font-bold tracking-tight text-white mb-1">
+            shh..
+          </h1>
+          <p className="text-xs text-zinc-400 mb-6 max-w-xs leading-relaxed font-mono">
+            Steganographic Enclave // Terminal Gateway
+          </p>
 
-  // ==========================================
-  // VIEW LAYER 4: STANDARD CHAT PARTITION
-  // ==========================================
-  if (authProfile === 'standard') {
-    return (
-      <StandardMessagingView 
-        onLockApp={handleLockApp} 
-        currentUser={userProfile?.username || 'operator'} 
-      />
-    );
-  }
-
-  // ==========================================
-  // VIEW LAYER 5: SECURE CHAT ENCLAVE
-  // Real-time steganographic protocol engine running automatically as default background engine
-  // ==========================================
-  return (
-    <div className="h-screen w-screen flex flex-col bg-[#06080d] overflow-hidden text-slate-100 font-sans selection:bg-cyan-500/20 selection:text-cyan-200">
-      {/* Main Split Layout */}
-      <div className="flex-1 flex overflow-hidden">
-        {/* Left Sidebar: Operational Enclave Dashboard */}
-        <div className={`w-full md:w-[380px] lg:w-[420px] shrink-0 h-full border-r border-[#151924] flex flex-col ${
-          selectedChatId ? 'hidden md:flex' : 'flex'
-        }`}>
-          <Dashboard
-            threads={threads}
-            selectedChatId={selectedChatId}
-            onSelectChat={(thread) => setSelectedChatId(thread.id)}
-            onAddContact={handleAddEnclaveContact}
-            onOpenPersonaConfig={() => setIsPersonaModalOpen(true)}
-            onOpenNetworkInspector={() => setIsNetworkModalOpen(true)}
-            onOpenApiKeyGuide={() => setIsApiKeyModalOpen(true)}
-            onLockApp={handleLockApp}
-            persona={persona}
-            geminiConfigured={geminiConfigured}
-            userProfile={userProfile}
-            onUpdatePartitions={handleUpdatePartitions}
-            blockedUsers={blockedUsers}
-            onUnblockUser={handleUnblockUser}
-          />
-        </div>
-
-        {/* Right Main Pane: Active Chat Room */}
-        <div className={`flex-1 h-full flex flex-col ${
-          !selectedChatId ? 'hidden md:flex' : 'flex'
-        }`}>
-          {selectedThread ? (
-            <ChatRoom
-              thread={selectedThread}
-              persona={selectedThread.persona || persona}
-              settings={settings}
-              secretMessages={secretMessages.filter(m => {
-                if (m.chatId === selectedThread.id) return true;
-                const contactId = (selectedThread.recipientIdentifier || selectedThread.contactName || '').toLowerCase();
-                const defaultPeer = (userProfile?.username || 'operator').toLowerCase() === 'operator' ? 'founder' : 'operator';
-                const mSender = (m.senderIdentifier || (m.sender !== 'user' ? m.sender : '') || '').toLowerCase();
-                const mReceiver = (m.receiver || '').toLowerCase();
-                if (contactId && (mSender === contactId || mReceiver === contactId)) return true;
-                if (selectedThread.isSteganoTarget && (mSender === defaultPeer || mReceiver === defaultPeer)) return true;
-                return false;
-              })}
-              onBackToDashboard={() => setSelectedChatId('')}
-              onSendSecretMessage={handleSendSecretMessage}
-              onSendDecoyMessage={handleSendDecoyMessage}
-              onToggleReaction={handleToggleReaction}
-              onOpenPersonaConfig={() => setIsPersonaModalOpen(true)}
-              onOpenNetworkInspector={() => setIsNetworkModalOpen(true)}
-              onOpenApiKeyGuide={() => setIsApiKeyModalOpen(true)}
-            />
-          ) : (
-            <div className="flex-1 flex flex-col items-center justify-center p-8 text-center text-zinc-500 space-y-3">
-              <div className="w-12 h-12 rounded-2xl bg-[#0f121a] border border-[#1d2232] flex items-center justify-center text-cyan-400/80">
-                <ShieldCheck className="w-6 h-6" />
-              </div>
-              <p className="text-sm text-zinc-300 font-medium">No Conversation Selected</p>
-              <p className="text-xs text-zinc-500 max-w-xs">
-                Select an existing conversation from the left panel or click "+ Add Contact" to begin a steganographic message stream.
-              </p>
+          {authError && (
+            <div className="w-full mb-4 p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs text-left">
+              {authError}
             </div>
           )}
+
+          {/* Gateway Form: Exactly two fields (Username & Master Password) */}
+          <form onSubmit={handleAuthenticate} className="w-full space-y-4 text-left">
+            <div>
+              <label className="block text-[11px] font-mono text-zinc-400 uppercase tracking-wider mb-1.5 flex items-center gap-1.5">
+                <Terminal className="w-3.5 h-3.5 text-cyan-400" />
+                <span>Username</span>
+              </label>
+              <input
+                type="text"
+                required
+                autoFocus
+                value={usernameInput}
+                onChange={(e) => setUsernameInput(e.target.value)}
+                placeholder="e.g. operator, cipher, shadow"
+                className="w-full px-4 py-2.5 bg-[#0f121a] border border-[#1d2333] rounded-xl text-white text-xs placeholder-zinc-500 focus:outline-none focus:border-cyan-500/60 transition-colors font-mono"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-mono text-zinc-400 uppercase tracking-wider mb-1.5 flex items-center justify-between">
+                <span className="flex items-center gap-1.5">
+                  <Key className="w-3.5 h-3.5 text-cyan-400" />
+                  <span>Master Password</span>
+                </span>
+                <span className="text-[10px] text-zinc-500 font-mono">RAM Session</span>
+              </label>
+              <input
+                type="password"
+                required
+                value={passwordInput}
+                onChange={(e) => setPasswordInput(e.target.value)}
+                placeholder="Enter master password"
+                className="w-full px-4 py-2.5 bg-[#0f121a] border border-[#1d2333] rounded-xl text-white text-xs placeholder-zinc-500 focus:outline-none focus:border-cyan-500/60 transition-colors font-mono"
+              />
+            </div>
+
+            <button
+              type="submit"
+              className="w-full py-2.5 mt-2 bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-black font-semibold text-xs rounded-xl shadow-lg transition-all flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <Unlock className="w-4 h-4" />
+              <span>Authenticate & Enter</span>
+            </button>
+          </form>
+
+          <div className="mt-8 flex items-center justify-center gap-2 text-[10px] font-mono text-zinc-500">
+            <Radio className="w-3 h-3 text-emerald-400 animate-pulse" />
+            <span>DIRECT SUPABASE REAL-TIME CHANNEL ARMED</span>
+          </div>
         </div>
       </div>
+    );
+  }
 
-      {/* Persona Guidelines & Micro-Gesture Settings Modal */}
-      <PersonaConfigModal
-        isOpen={isPersonaModalOpen}
-        onClose={() => setIsPersonaModalOpen(false)}
-        persona={persona}
-        onSavePersona={setPersona}
-        settings={settings}
-        onSaveSettings={setSettings}
-      />
+  // -------------------------------------------------------------
+  // MONOLITHIC SINGLE-ROOM MESSAGING VIEWPORT
+  // -------------------------------------------------------------
+  return (
+    <div className="flex flex-col h-screen w-screen bg-[#08090d] text-slate-100 font-sans select-none overflow-hidden">
+      {/* Monolithic Top Navigation Bar */}
+      <header className="h-14 border-b border-[#171c28] px-4 sm:px-6 flex items-center justify-between bg-[#0b0e15]/95 backdrop-blur-md shrink-0 z-20">
+        <div className="flex items-center gap-3">
+          <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-cyan-500/20 to-blue-500/10 border border-cyan-500/30 flex items-center justify-center font-mono font-bold text-xs text-cyan-300">
+            shh
+          </div>
+          <div>
+            <div className="flex items-center gap-2">
+              <span className="font-semibold text-xs text-white tracking-wide">
+                #public-room
+              </span>
+              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] font-mono bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                LIVE
+              </span>
+            </div>
+            <div className="text-[10px] font-mono text-zinc-400">
+              Authenticated: <span className="text-cyan-300">@{localUsernameState}</span>
+            </div>
+          </div>
+        </div>
 
-      {/* Network Security Rule & Handset Inspector Modal */}
-      <NetworkInspectorModal
-        isOpen={isNetworkModalOpen}
-        onClose={() => setIsNetworkModalOpen(false)}
-        persona={persona}
-        messages={secretMessages}
-      />
+        <div className="flex items-center gap-3">
+          <div className="hidden sm:flex items-center gap-2 text-[10px] font-mono text-zinc-400 px-2.5 py-1 rounded-lg bg-[#0f131c] border border-[#1c2233]">
+            <Radio className="w-3 h-3 text-cyan-400" />
+            <span>Supabase Sync Active</span>
+          </div>
 
-      {/* Free Tier Gemini Integration Guide Modal */}
-      <ApiKeyModal
-        isOpen={isApiKeyModalOpen}
-        onClose={() => setIsApiKeyModalOpen(false)}
-        geminiConfigured={geminiConfigured}
-        model={modelName}
-      />
+          <button
+            onClick={handleLockSession}
+            title="Lock Session and Wipe RAM"
+            className="flex items-center gap-1.5 px-3 py-1.5 bg-[#121622] hover:bg-[#1a2133] border border-[#222b40] hover:border-cyan-500/40 text-zinc-300 hover:text-white rounded-lg text-xs font-mono transition-all cursor-pointer"
+          >
+            <LogOut className="w-3.5 h-3.5 text-zinc-400" />
+            <span>Lock</span>
+          </button>
+        </div>
+      </header>
 
-      {/* Incoming Secure Connection Request & Masking Setup Modal */}
-      {pendingIncomingRequest && (
-        <IncomingChatRequestModal
-          request={pendingIncomingRequest}
-          onAccept={handleAcceptIncomingRequest}
-          onReject={handleRejectIncomingRequest}
-        />
-      )}
+      {/* Main Single-Room Chat Canvas */}
+      <main className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-4">
+        {messages.length === 0 ? (
+          <div className="h-full flex flex-col items-center justify-center text-center text-zinc-500 p-6 space-y-3">
+            <div className="w-12 h-12 rounded-2xl bg-[#0f121a] border border-[#1b212f] flex items-center justify-center text-cyan-400">
+              <Shield className="w-6 h-6" />
+            </div>
+            <div className="text-xs font-mono text-zinc-400 font-medium">
+              Secure Single-Room Canvas Initialized
+            </div>
+            <p className="text-[11px] text-zinc-500 max-w-sm leading-relaxed">
+              Every message dispatched through this viewport is translated into a mundane cover sentence by the background serverless LLM, while the true secret payload is preserved securely in Supabase.
+            </p>
+          </div>
+        ) : (
+          messages.map((msg, idx) => {
+            const senderName = msg.sender_name || 'Anonymous';
+            const isSelf = senderName.toLowerCase() === localUsernameState.toLowerCase();
+            const isRevealed = Boolean(msg.id && revealedIds[msg.id]);
+
+            return (
+              <div
+                key={msg.id || idx}
+                className={`flex flex-col ${isSelf ? 'items-end' : 'items-start'} transition-all`}
+              >
+                {/* Sender Tag & Timestamp */}
+                <div className="flex items-center gap-2 mb-1 px-1">
+                  <span className="text-[10px] font-mono font-semibold text-zinc-400">
+                    @{msg.sender_name}
+                  </span>
+                  <span className="text-[9px] font-mono text-zinc-500">
+                    {msg.timestamp || 'just now'}
+                  </span>
+                  {isSelf && (
+                    <span className="text-[9px] font-mono text-cyan-400/80">
+                      SENT
+                    </span>
+                  )}
+                </div>
+
+                {/* Message Bubble Container */}
+                <div
+                  className={`max-w-xl rounded-2xl p-3.5 shadow-md border transition-all ${
+                    isSelf
+                      ? 'bg-[#101522] border-[#1e273e] text-zinc-100 rounded-tr-sm'
+                      : 'bg-[#0e1118] border-[#1a202d] text-zinc-200 rounded-tl-sm'
+                  }`}
+                >
+                  {/* Benign Cover Message Rendered by Default */}
+                  <div className="text-xs sm:text-[13px] leading-relaxed text-zinc-200">
+                    {msg.cover_message || 'Transmitted cover message placeholder'}
+                  </div>
+
+                  {/* Steganographic Secret Reveal Area */}
+                  {msg.secret_payload && (
+                    <div className="mt-2.5 pt-2 border-t border-[#181f2f]/80">
+                      {isRevealed ? (
+                        <div className="mt-1 p-2.5 rounded-xl bg-cyan-950/20 border border-cyan-500/30 text-cyan-200 font-mono text-xs space-y-1.5 animate-in fade-in duration-200">
+                          <div className="flex items-center justify-between text-[10px] text-cyan-400">
+                            <span className="flex items-center gap-1 font-semibold uppercase tracking-wider">
+                              <Sparkles className="w-3 h-3 text-cyan-300" />
+                              Secret Payload (Unmasked)
+                            </span>
+                            <div className="flex items-center gap-1">
+                              <button
+                                onClick={() => msg.id && copySecretToClipboard(msg.id, msg.secret_payload)}
+                                className="px-1.5 py-0.5 rounded bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-300 text-[10px] transition-colors cursor-pointer"
+                              >
+                                {copiedId === msg.id ? 'Copied' : 'Copy'}
+                              </button>
+                              <button
+                                onClick={() => toggleSecretReveal(msg.id)}
+                                className="px-1.5 py-0.5 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-[10px] transition-colors cursor-pointer"
+                              >
+                                Conceal
+                              </button>
+                            </div>
+                          </div>
+                          <div className="select-text whitespace-pre-wrap break-words leading-relaxed text-cyan-100">
+                            {msg.secret_payload}
+                          </div>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => toggleSecretReveal(msg.id)}
+                          className="flex items-center gap-1.5 text-[10px] font-mono text-zinc-500 hover:text-cyan-400 transition-colors cursor-pointer"
+                        >
+                          <Eye className="w-3 h-3" />
+                          <span>Tap to reveal hidden secret payload</span>
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </div>
+            );
+          })
+        )}
+
+        {/* Dynamic LLM Masking In-Flight Indicator */}
+        {isGeneratingCover && (
+          <div className="flex items-center gap-2 text-xs text-cyan-400 font-mono p-2 rounded-xl bg-cyan-950/20 border border-cyan-500/20 animate-pulse max-w-sm">
+            <Sparkles className="w-3.5 h-3.5 animate-spin" />
+            <span>LLM translation engine warping secret into cover text...</span>
+          </div>
+        )}
+
+        <div ref={messagesEndRef} />
+      </main>
+
+      {/* ------------------------------------------------------------- */}
+      {/* 4. MECHANICAL "HIDE MESSAGE" SWITCH & INPUT ENTRY BAR */}
+      {/* ------------------------------------------------------------- */}
+      <footer className="border-t border-[#171c28] bg-[#0b0e15]/95 backdrop-blur-md p-3 sm:p-4 shrink-0">
+        <form onSubmit={handleSendMessage} className="max-w-4xl mx-auto space-y-2.5">
+          {/* Mechanical Toggle Switch: "Hide Message" */}
+          <div className="flex items-center justify-between px-1">
+            <div className="flex items-center gap-2">
+              <label 
+                htmlFor="hide-message-toggle" 
+                className="flex items-center gap-2 cursor-pointer select-none"
+              >
+                {/* Mechanical Slide Switch */}
+                <div className="relative inline-flex items-center cursor-pointer">
+                  <input
+                    id="hide-message-toggle"
+                    type="checkbox"
+                    checked={isHideMessageOn}
+                    onChange={(e) => setIsHideMessageOn(e.target.checked)}
+                    className="sr-only peer"
+                  />
+                  <div className="w-9 h-5 bg-[#171c29] peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-zinc-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-cyan-500 peer-checked:after:bg-black" />
+                </div>
+                <span className="text-xs font-mono font-medium text-zinc-300 hover:text-white transition-colors">
+                  Hide Message
+                </span>
+              </label>
+
+              {isHideMessageOn ? (
+                <span className="text-[10px] font-mono text-cyan-400 bg-cyan-500/10 px-2 py-0.5 rounded border border-cyan-500/30 flex items-center gap-1">
+                  <EyeOff className="w-3 h-3" />
+                  <span>Typography Hidden (Invisible Keystrokes)</span>
+                </span>
+              ) : (
+                <span className="text-[10px] font-mono text-zinc-500 hidden sm:inline">
+                  Standard Text Visibility
+                </span>
+              )}
+            </div>
+
+            <div className="text-[10px] font-mono text-zinc-500 flex items-center gap-1.5">
+              <Cpu className="w-3 h-3 text-cyan-400" />
+              <span>Background LLM Engine Armed</span>
+            </div>
+          </div>
+
+          {/* Text Input Container with Dynamic Font Color Property */}
+          <div className="flex items-center gap-2">
+            <div className="relative flex-1">
+              <input
+                type="text"
+                value={secretInputText}
+                onChange={(e) => setSecretInputText(e.target.value)}
+                placeholder={
+                  isHideMessageOn 
+                    ? "Type secret payload... (Typography color matches background box - invisible to onlookers)"
+                    : "Type sensitive secret message... (Will be steganographically masked on the viewport)"
+                }
+                style={{
+                  // When switched ON, dynamically change inline CSS typography font color property
+                  // to match its dark background box color exactly (#0f121a), rendering typed characters
+                  // completely invisible to onlookers during entry.
+                  color: isHideMessageOn ? '#0f121a' : '#ffffff',
+                  backgroundColor: '#0f121a',
+                  caretColor: isHideMessageOn ? '#0f121a' : '#00f2ff',
+                }}
+                className="w-full px-4 py-3 border border-[#1e2536] rounded-xl text-xs sm:text-[13px] placeholder-zinc-500 focus:outline-none focus:border-cyan-500/60 transition-colors font-mono"
+              />
+
+              {isHideMessageOn && secretInputText.length > 0 && (
+                <div className="absolute right-3 top-1/2 -translate-y-1/2 text-[10px] font-mono text-cyan-400/70 pointer-events-none">
+                  {secretInputText.length} chars (stealth)
+                </div>
+              )}
+            </div>
+
+            <button
+              type="submit"
+              disabled={!secretInputText.trim() || isGeneratingCover}
+              className="px-4 py-3 bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 disabled:opacity-40 disabled:cursor-not-allowed text-black font-semibold rounded-xl text-xs shadow-lg transition-all flex items-center gap-1.5 cursor-pointer shrink-0"
+            >
+              <Send className="w-4 h-4" />
+              <span className="hidden sm:inline">Send</span>
+            </button>
+          </div>
+        </form>
+      </footer>
     </div>
   );
 }
