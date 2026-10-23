@@ -2,7 +2,6 @@ export type AuthRoutingProfile = 'onboarding' | 'locked' | 'decoy' | 'standard' 
 
 export interface UserProfile {
   id: string;
-  username: string;
   email: string;
   duressPassword: string; // Decoy partition trigger
   normalPassword: string; // Standard chat partition trigger
@@ -11,6 +10,7 @@ export interface UserProfile {
   includeStandardPartition: boolean;
   hasCompletedOnboarding: boolean;
   createdAt: string;
+  username?: string; // Optional backwards compatibility shim only
 }
 
 export interface DecoyCustomConfig {
@@ -38,17 +38,19 @@ export interface SecretMessage {
   id: string;
   chatId: string;
   sender: 'user' | 'contact' | string;
-  senderIdentifier?: string; // real sender username or ID
-  receiver?: string;         // real recipient username or ID
-  sender_id?: string;
-  recipient_id?: string;
-  cover_message?: string;
-  secret_payload?: string;
+  sender_email?: string;     // Unique User Email of sender
+  recipient_email?: string;  // Unique User Email of recipient
+  cover_message?: string;    // Mundane steganographic cover text string
+  secret_payload?: string;   // True encrypted message payload text
   coverText: string;
   truePayload: string;
   timestamp: string;
   status: 'sent' | 'delivered' | 'read';
   urgencyLevel: 'low' | 'medium' | 'high';
+  senderIdentifier?: string; // Email string
+  receiver?: string;         // Email string
+  sender_id?: string;
+  recipient_id?: string;
   revealedUntil?: number; // timestamp in ms
   isMasked?: boolean; // false when "Hide Message" toggle is OFF, true when ON (default true)
   audioPayload?: {
@@ -69,9 +71,10 @@ export interface DecoyMessage {
 
 export interface ChatRequest {
   id: string;
-  fromRealUsername: string; // Real username shown ONLY during incoming invitation/request
-  fromRealEmail?: string;
-  toIdentifier: string; // Target real username or email used for delivery
+  fromRealEmail?: string; // Real email used for routing
+  toEmail?: string;        // Target real email used for delivery
+  fromRealUsername?: string;
+  toIdentifier?: string;
   senderFakeName?: string;
   senderTone?: string;
   senderSample?: string;
@@ -87,10 +90,12 @@ export interface ChatRequest {
 
 export interface ChatThread {
   id: string;
-  contactName: string; // The FAKE USERNAME / COVER PROFILE NAME (displayed in UI)
-  masked_name?: string; // User-defined masked persona name assigned to that contact profile block
-  recipientIdentifier?: string; // Real username or email, strictly hidden from active chat UI
-  senderIdentifier?: string;
+  contactName: string; // Masked fake display pseudonym (displayed in UI)
+  masked_name?: string; // User-defined masked persona name
+  recipient_email?: string; // The active chat partner's unique User Email
+  sender_email?: string;   // The session user's unique User Email
+  recipientIdentifier?: string; // Email string
+  senderIdentifier?: string;    // Email string
   connectedRequestId?: string;
   avatarSeed: string;
   roleOrBio: string;

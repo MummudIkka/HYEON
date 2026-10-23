@@ -437,47 +437,50 @@ export const Dashboard: React.FC<DashboardProps> = ({
             </div>
 
             <form onSubmit={handleCreateContactSubmit} className="p-5 space-y-4 text-xs">
-              {/* Recipient Real Username or Email (Used strictly for delivery routing) */}
+              {/* Recipient User Email (Used strictly for delivery routing) */}
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between">
                   <label className="block text-[11px] font-mono text-cyan-300 uppercase tracking-wider">
-                    Recipient Username or Email *
+                    Recipient Email Address *
                   </label>
-                  <span className="text-[10px] font-mono text-zinc-500">Instant Chat</span>
+                  <span className="text-[10px] font-mono text-zinc-500">Real-Time Delivery</span>
                 </div>
                 <input
-                  type="text"
+                  type="email"
                   required
                   autoFocus
                   value={recipientIdentifier}
                   onChange={(e) => setRecipientIdentifier(e.target.value)}
-                  placeholder="e.g. founder, operator, or user@email.com"
+                  placeholder="e.g. founder@mchat.network, operator@mchat.network, or user@email.com"
                   className="w-full px-3.5 py-2.5 bg-[#121622] border border-[#222a3d] focus:border-cyan-500/60 rounded-xl text-white text-xs placeholder-zinc-500 focus:outline-none"
                 />
 
                 <p className="text-[11px] text-zinc-400 leading-relaxed">
-                  Simply enter the username or email of the person you want to chat with. The system connects seamlessly to their account in real time.
+                  Enter the email address of the person you want to chat with. Messages travel directly to their screen without requiring preexisting contact approval.
                 </p>
 
                 {/* Registered Network Users Quick Pill selector */}
                 {registeredUsers.length > 0 && (
                   <div className="pt-1">
-                    <span className="text-[10px] text-zinc-500 font-mono">Quick-Select Registered Users:</span>
+                    <span className="text-[10px] text-zinc-500 font-mono">Quick-Select Registered Accounts:</span>
                     <div className="flex flex-wrap gap-1.5 mt-1">
-                      {registeredUsers.map((u) => (
-                        <button
-                          key={u.username}
-                          type="button"
-                          onClick={() => setRecipientIdentifier(u.username)}
-                          className={`px-2 py-0.5 text-[10px] rounded-md font-mono border transition-all ${
-                            recipientIdentifier.toLowerCase() === u.username.toLowerCase()
-                              ? 'bg-cyan-500/20 text-cyan-300 border-cyan-500/40'
-                              : 'bg-[#10141f] text-zinc-400 border-[#1f2738] hover:text-white'
-                          }`}
-                        >
-                          @{u.username}
-                        </button>
-                      ))}
+                      {registeredUsers.map((u) => {
+                        const targetEmail = u.email || `${u.username}@mchat.network`;
+                        return (
+                          <button
+                            key={targetEmail}
+                            type="button"
+                            onClick={() => setRecipientIdentifier(targetEmail)}
+                            className={`px-2 py-0.5 text-[10px] rounded-md font-mono border transition-all ${
+                              recipientIdentifier.toLowerCase() === targetEmail.toLowerCase()
+                                ? 'bg-cyan-500/20 text-cyan-300 border-cyan-500/40'
+                                : 'bg-[#10141f] text-zinc-400 border-[#1f2738] hover:text-white'
+                            }`}
+                          >
+                            {targetEmail}
+                          </button>
+                        );
+                      })}
                     </div>
                   </div>
                 )}

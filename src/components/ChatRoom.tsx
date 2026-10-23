@@ -32,6 +32,7 @@ import { MessageBubble } from './MessageBubble';
 import { generateSteganoCover, processAudioStegano } from '../services/geminiService';
 import { ShareQrModal } from './ShareQrModal';
 import { DEFAULT_GESTURE_PROTOCOL } from '../services/puterService';
+import { supabase, MessageRowPayload } from '../services/supabaseClient';
 
 interface ChatRoomProps {
   thread: ChatThread;
@@ -273,40 +274,74 @@ export const ChatRoom: React.FC<ChatRoomProps> = ({
       const activePersona = thread.persona || persona;
       const result = await generateSteganoCover(payload, activePersona, displayedCoverHistory);
 
-      // Re-Engineer Cross-Device Message Transmission:
-      // Completely remove isolated local state arrays that only append messages to current device viewport.
-      // Configure an asynchronous database integration loop targeting our active message storage table.
-      const currentSessionUser = thread.senderIdentifier || 
+      // Rely exclusively on the unique User Email string to identify accounts, route messages, and initialize data sync pipelines
+      const currentSessionUserEmail = (
+        thread.sender_email || 
+        thread.senderIdentifier || 
         (typeof localStorage !== 'undefined' && (() => {
           try {
-            return JSON.parse(localStorage.getItem('mchat_user_profile') || '{}')?.username;
+            return JSON.parse(localStorage.getItem('mchat_user_profile') || '{}')?.email;
           } catch { return ''; }
-        })()) || 'operator';
-      const defaultPeer = currentSessionUser.toLowerCase() === 'operator' ? 'founder' : 'operator';
-      const activeChatPartnerID = thread.recipientIdentifier || 
-        (thread.isSteganoTarget ? defaultPeer : (thread.contactName || defaultPeer));
+        })()) || 
+        'operator@mchat.network'
+      ).trim().toLowerCase();
+
+      let activeChatPartnerEmail = (
+        thread.recipient_email || 
+        thread.recipientIdentifier || 
+        (thread.contactName || '')
+      ).trim().toLowerCase();
+
+      if (!activeChatPartnerEmail || activeChatPartnerEmail === 'founder' || activeChatPartnerEmail === 'rahul') {
+        activeChatPartnerEmail = (currentSessionUserEmail === 'operator@mchat.network' || currentSessionUserEmail === 'operator')
+          ? 'founder@mchat.network'
+          : 'operator@mchat.network';
+      } else if (activeChatPartnerEmail === 'operator') {
+        activeChatPartnerEmail = 'operator@mchat.network';
+      } else if (!activeChatPartnerEmail.includes('@')) {
+        activeChatPartnerEmail = `${activeChatPartnerEmail}@mchat.network`;
+      }
 
       const generatedMundaneCoverTextString = result.coverText;
       const trueEncryptedMessagePayloadText = payload;
 
-      // Package payload as structured JSON object containing core properties
-      const corePayload = {
-        sender_id: currentSessionUser,
-        recipient_id: activeChatPartnerID,
-        cover_message: generatedMundaneCoverTextString,
-        secret_payload: trueEncryptedMessagePayloadText,
-      };
-
+      // Fix the Cross-Device Message Transmission Loop over Supabase:
+      // Structure row payload mapping:
+      // {
+      //   "sender_email": currentSessionUserEmail,
+      //   "recipient_email": activeChatPartnerEmail,
+      //   "cover_message": generatedMundaneCoverTextString,
+      //   "secret_payload": trueEncryptedMessagePayloadText
+      // }
       const msgId = `sec-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
       const timestampString = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
+      const supabasePayload: MessageRowPayload = {
+        sender_email: currentSessionUserEmail,
+        recipient_email: activeChatPartnerEmail,
+        cover_message: generatedMundaneCoverTextString,
+        secret_payload: trueEncryptedMessagePayloadText,
+        id: msgId,
+        chat_id: thread.id,
+        status: 'delivered',
+        timestamp: timestampString,
+      };
+
+      // Execute a real database insert query targeting our shared messages table on Supabase
+      await supabase.from('messages').insert(supabasePayload);
+
       const fullMessageRecord: SecretMessage = {
-        ...corePayload,
         id: msgId,
         chatId: thread.id,
         sender: 'user',
-        senderIdentifier: currentSessionUser,
-        receiver: activeChatPartnerID,
+        senderIdentifier: currentSessionUserEmail,
+        sender_email: currentSessionUserEmail,
+        receiver: activeChatPartnerEmail,
+        recipient_email: activeChatPartnerEmail,
+        sender_id: currentSessionUserEmail,
+        recipient_id: activeChatPartnerEmail,
+        cover_message: generatedMundaneCoverTextString,
+        secret_payload: trueEncryptedMessagePayloadText,
         coverText: generatedMundaneCoverTextString,
         truePayload: trueEncryptedMessagePayloadText,
         timestamp: timestampString,
@@ -315,47 +350,6 @@ export const ChatRoom: React.FC<ChatRoomProps> = ({
         isMasked: hideMessage,
         reactions: [],
       };
-
-      // Execute a real-time table push query targeting our active message storage table
-      try {
-        await fetch('/api/messages/send', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            ...corePayload,
-            id: msgId,
-            chatId: thread.id,
-            sender: currentSessionUser,
-            receiver: activeChatPartnerID,
-            coverText: generatedMundaneCoverTextString,
-            truePayload: trueEncryptedMessagePayloadText,
-            timestamp: timestampString,
-            status: 'sent',
-            partition: 'secure',
-            isMasked: hideMessage,
-          }),
-        });
-      } catch {
-        try {
-          await fetch('/api/sync/stream', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              ...corePayload,
-              id: msgId,
-              chatId: thread.id,
-              sender: currentSessionUser,
-              receiver: activeChatPartnerID,
-              coverText: generatedMundaneCoverTextString,
-              truePayload: trueEncryptedMessagePayloadText,
-              timestamp: timestampString,
-              status: 'sent',
-              partition: 'secure',
-              isMasked: hideMessage,
-            }),
-          });
-        } catch {}
-      }
 
       onSendSecretMessage(fullMessageRecord);
     } catch (err) {

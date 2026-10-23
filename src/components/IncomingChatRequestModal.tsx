@@ -33,7 +33,9 @@ export const IncomingChatRequestModal: React.FC<IncomingChatRequestModalProps> =
   const [step, setStep] = useState<'decision' | 'configure'>('decision');
   const [showAdvancedDisguise, setShowAdvancedDisguise] = useState(false);
   
-  const defaultFakeName = request.fromRealUsername.charAt(0).toUpperCase() + request.fromRealUsername.slice(1);
+  const rawSender = request.fromRealEmail || request.fromRealUsername || 'contact';
+  const cleanSenderName = rawSender.includes('@') ? rawSender.split('@')[0] : rawSender;
+  const defaultFakeName = cleanSenderName.charAt(0).toUpperCase() + cleanSenderName.slice(1);
   const [fakeUsername, setFakeUsername] = useState(defaultFakeName || 'Alex');
   const [tone, setTone] = useState('Casual friend, chats about coffee, sports, and weekend plans');
   const [sampleStyle, setSampleStyle] = useState('Hey, did you catch the match highlights? Free for coffee later?');

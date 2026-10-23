@@ -433,10 +433,12 @@ app.post(['/api/messages/send', '/api/sync/stream'], (req: Request, res: Respons
     return;
   }
 
-  const sender = String(body.sender_id || body.sender || '').trim().toLowerCase();
-  let receiver = String(body.recipient_id || body.receiver || '').trim().toLowerCase();
-  if (!receiver || receiver === 'rahul') {
-    receiver = sender === 'operator' ? 'founder' : (sender === 'founder' ? 'operator' : receiver);
+  const sender_email = String(body.sender_email || body.sender_id || body.sender || '').trim().toLowerCase();
+  let recipient_email = String(body.recipient_email || body.recipient_id || body.receiver || '').trim().toLowerCase();
+  if (!recipient_email || recipient_email === 'rahul') {
+    recipient_email = (sender_email === 'operator@mchat.network' || sender_email === 'operator')
+      ? 'founder@mchat.network'
+      : 'operator@mchat.network';
   }
   const coverText = String(body.cover_message !== undefined ? body.cover_message : (body.coverText !== undefined ? body.coverText : (body.text || ''))).trim();
   const secretPayload = String(body.secret_payload !== undefined ? body.secret_payload : (body.truePayload !== undefined ? body.truePayload : ''));
@@ -444,13 +446,13 @@ app.post(['/api/messages/send', '/api/sync/stream'], (req: Request, res: Respons
   const partition = body.partition || 'secure';
   const status = body.status || 'delivered';
   const timestamp = body.timestamp || new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-  const roomKey = body.roomKey || (sender && receiver ? ('room_' + (sender < receiver ? sender + '_' + receiver : receiver + '_' + sender)) : undefined);
+  const roomKey = body.roomKey || (sender_email && recipient_email ? ('room_' + (sender_email < recipient_email ? sender_email + '_' + recipient_email : recipient_email + '_' + sender_email)) : undefined);
 
   // Check if recipient has blocked this sender
-  if (receiver && sender) {
-    const receiverAliases = getAliasesForUser(receiver);
+  if (recipient_email && sender_email) {
+    const receiverAliases = getAliasesForUser(recipient_email);
     const isBlocked = receiverAliases.some(recv => 
-      blockedUsersStore[recv]?.includes(sender)
+      blockedUsersStore[recv]?.includes(sender_email)
     );
 
     if (isBlocked) {
@@ -462,12 +464,14 @@ app.post(['/api/messages/send', '/api/sync/stream'], (req: Request, res: Respons
   const streamItem = {
     ...body,
     id,
-    sender_id: sender,
-    recipient_id: receiver,
+    sender_email,
+    recipient_email,
+    sender_id: sender_email,
+    recipient_id: recipient_email,
     cover_message: coverText,
     secret_payload: secretPayload,
-    sender,
-    receiver,
+    sender: sender_email,
+    receiver: recipient_email,
     coverText,
     truePayload: secretPayload,
     text: coverText,
@@ -504,18 +508,9 @@ app.post(['/api/messages/send', '/api/sync/stream'], (req: Request, res: Respons
 });
 
 app.get('/api/sync/stream', (req: Request, res: Response) => {
-  const rawUser = ((req.query.username as string) || (req.query.user as string) || '').trim().toLowerCase();
-  const rawEmail = ((req.query.email as string) || '').trim().toLowerCase();
+  const rawEmail = ((req.query.email as string) || (req.query.username as string) || (req.query.user as string) || '').trim().toLowerCase();
   const partition = req.query.partition as string;
   const since = req.query.since ? Number(req.query.since) : 0;
-
-  const userAliases = new Set<string>();
-  if (rawUser) {
-    getAliasesForUser(rawUser).forEach(a => userAliases.add(a));
-  }
-  if (rawEmail) {
-    getAliasesForUser(rawEmail).forEach(a => userAliases.add(a));
-  }
 
   let result = networkDatabaseStream;
   if (since > 0) {
@@ -524,11 +519,21 @@ app.get('/api/sync/stream', (req: Request, res: Response) => {
   if (partition) {
     result = result.filter(m => m.partition === partition);
   }
-  if (userAliases.size > 0) {
+  if (rawEmail) {
+    const userAliases = new Set<string>(getAliasesForUser(rawEmail));
+    userAliases.add(rawEmail);
+    if (rawEmail === 'operator' || rawEmail.startsWith('operator@')) {
+      userAliases.add('operator');
+      userAliases.add('operator@mchat.network');
+    }
+    if (rawEmail === 'founder' || rawEmail.startsWith('founder@')) {
+      userAliases.add('founder');
+      userAliases.add('founder@mchat.network');
+    }
+
     result = result.filter(m => {
-      const s = String(m.sender || '').toLowerCase();
-      const r = String(m.receiver || '').toLowerCase();
-      const rk = String(m.roomKey || '').toLowerCase();
+      const s = String(m.sender_email || m.sender_id || m.sender || '').toLowerCase();
+      const r = String(m.recipient_email || m.recipient_id || m.receiver || '').toLowerCase();
 
       // Check if this user blocked the sender
       for (const alias of userAliases) {
@@ -537,9 +542,11 @@ app.get('/api/sync/stream', (req: Request, res: Response) => {
 
       // Check if user is sender or receiver
       const isParticipant = Array.from(userAliases).some(alias => 
-        s === alias || r === alias || rk.includes(alias) ||
-        (alias === 'founder' && (s === 'operator' || r === 'rahul')) ||
-        (alias === 'operator' && (s === 'founder' || r === 'rahul'))
+        s === alias || r === alias ||
+        (alias === 'founder' && (s === 'operator' || s === 'operator@mchat.network' || r === 'rahul')) ||
+        (alias === 'operator' && (s === 'founder' || s === 'founder@mchat.network' || r === 'rahul')) ||
+        (alias === 'founder@mchat.network' && (s === 'operator' || s === 'operator@mchat.network')) ||
+        (alias === 'operator@mchat.network' && (s === 'founder' || s === 'founder@mchat.network'))
       );
       return isParticipant;
     });
@@ -998,9 +1005,13 @@ app.post('/api/subs/login', (req: Request, res: Response) => {
     return;
   }
 
-  const user = subsStore.find(u => u.username.toLowerCase() === username.trim().toLowerCase());
+  const cleanIdentifier = username.trim().toLowerCase();
+  const user = subsStore.find(u => 
+    u.username.toLowerCase() === cleanIdentifier || 
+    (u.email && u.email.toLowerCase() === cleanIdentifier)
+  );
   if (!user) {
-    res.status(404).json({ error: 'Invalid username credentials' });
+    res.status(404).json({ error: 'Invalid user credentials' });
     return;
   }
 
@@ -1454,15 +1465,20 @@ export async function runTransmissionTestSuite(options?: {
         dispatchedMsgId = `test-tx-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
         const timestamp = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
+        const senderEmail = `${senderUsername}@mchat.network`;
+        const recipientEmail = `${recipientUsername}@mchat.network`;
+
         const transmissionPayload = {
-          sender_id: senderUsername,
-          recipient_id: recipientUsername,
+          sender_email: senderEmail,
+          recipient_email: recipientEmail,
+          sender_id: senderEmail,
+          recipient_id: recipientEmail,
           cover_message: testCoverMessage,
           secret_payload: testSecretPayload,
           id: dispatchedMsgId,
           chatId: `chat-${recipientUsername}`,
-          sender: senderUsername,
-          receiver: recipientUsername,
+          sender: senderEmail,
+          receiver: recipientEmail,
           coverText: testCoverMessage,
           truePayload: testSecretPayload,
           text: testCoverMessage,
@@ -1486,9 +1502,12 @@ export async function runTransmissionTestSuite(options?: {
         while (Date.now() - loopStartTime <= maxThresholdMs) {
           // Track Account Beta's incoming broadcast stream channel
           const matchingMessages = networkDatabaseStream.filter(m => {
-            const s = String(m.sender || m.sender_id || '').toLowerCase();
-            const r = String(m.receiver || m.recipient_id || '').toLowerCase();
-            return (s === recipientUsername || r === recipientUsername);
+            const s = String(m.sender_email || m.sender || m.sender_id || '').toLowerCase();
+            const r = String(m.recipient_email || m.receiver || m.recipient_id || '').toLowerCase();
+            return (
+              s === recipientEmail || r === recipientEmail ||
+              s === recipientUsername || r === recipientUsername
+            );
           });
 
           const found = matchingMessages.find(m => 
