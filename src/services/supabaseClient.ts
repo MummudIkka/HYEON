@@ -86,10 +86,13 @@ export const supabase = {
         const primary = rowList[0];
 
         const record: SupabaseMessagePayload = {
+          ...primary,
           id: primary.id || `msg-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
-          sender_name: primary.sender_name || 'Anonymous',
-          cover_message: primary.cover_message || '',
-          secret_payload: primary.secret_payload || '',
+          sender_name: primary.sender_name || primary.sender_email || 'Anonymous',
+          sender_email: primary.sender_email || primary.sender_name,
+          recipient_email: primary.recipient_email || primary.receiver,
+          cover_message: primary.cover_message !== undefined ? primary.cover_message : (primary.coverText || ''),
+          secret_payload: primary.secret_payload !== undefined ? primary.secret_payload : (primary.truePayload || ''),
           created_at: primary.created_at || new Date().toISOString(),
           timestamp: primary.timestamp || new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
         };
@@ -177,8 +180,11 @@ export const supabase = {
                 if (data.messages && Array.isArray(data.messages)) {
                   data.messages.forEach((m: any) => {
                     const row: SupabaseMessagePayload = {
+                      ...m,
                       id: m.id,
                       sender_name: m.sender_name || m.sender || m.sender_email || 'Anonymous',
+                      sender_email: m.sender_email || m.sender_name,
+                      recipient_email: m.recipient_email || m.receiver,
                       cover_message: m.cover_message !== undefined ? m.cover_message : (m.coverText || m.text || ''),
                       secret_payload: m.secret_payload !== undefined ? m.secret_payload : (m.truePayload || ''),
                       created_at: m.created_at || m.timestamp || new Date().toISOString(),
