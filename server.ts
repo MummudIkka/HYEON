@@ -973,10 +973,6 @@ app.post(['/api/profiles/register', '/api/profiles/insert'], (req: Request, res:
     res.status(400).json({ error: 'Please enter a valid email address with standard @ structuring.' });
     return;
   }
-  if (!cleanUsername) {
-    res.status(400).json({ error: 'Unique Username is required.' });
-    return;
-  }
   if (!cleanPass) {
     res.status(400).json({ error: 'Master Password string is required.' });
     return;
@@ -992,19 +988,11 @@ app.post(['/api/profiles/register', '/api/profiles/insert'], (req: Request, res:
     return;
   }
 
-  // Intercept duplicate username registration error
-  const duplicateUsername = subsStore.find(u => u.username.toLowerCase() === cleanUsername);
-  if (duplicateUsername) {
-    res.status(409).json({ 
-      error: `Username '@${cleanUsername}' is already taken. Please choose another unique username.`,
-      code: 'DUPLICATE_USERNAME'
-    });
-    return;
-  }
+  const resolvedUsername = cleanUsername || cleanEmail.split('@')[0];
 
   const newProfile: any = {
     id: `profile-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
-    username: cleanUsername,
+    username: resolvedUsername,
     email: cleanEmail,
     password: cleanPass,
     masterPassword: cleanPass,

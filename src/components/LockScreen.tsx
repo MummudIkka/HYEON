@@ -40,13 +40,12 @@ export const LockScreen: React.FC<LockScreenProps> = ({
   const [activeTab, setActiveTab] = useState<'login' | 'signup'>('login');
 
   // Log In Form State
-  const [loginIdentifier, setLoginIdentifier] = useState(userProfile?.username || 'operator');
+  const [loginIdentifier, setLoginIdentifier] = useState(userProfile?.email || 'operator@mchat.network');
   const [loginPassword, setLoginPassword] = useState('');
   const [showLoginPassword, setShowLoginPassword] = useState(false);
 
   // Create Account / Onboarding Form State
   const [signupEmail, setSignupEmail] = useState('');
-  const [signupUsername, setSignupUsername] = useState('');
   const [signupPassword, setSignupPassword] = useState('');
   const [showSignupPassword, setShowSignupPassword] = useState(false);
 
@@ -83,7 +82,6 @@ export const LockScreen: React.FC<LockScreenProps> = ({
     setSuccessMessage(null);
 
     const cleanEmail = signupEmail.trim().toLowerCase();
-    const cleanUsername = signupUsername.trim().toLowerCase();
     const cleanPassword = signupPassword.trim();
 
     // Frontend validation checks
@@ -93,14 +91,6 @@ export const LockScreen: React.FC<LockScreenProps> = ({
     }
     if (!cleanEmail.includes('@') || !cleanEmail.includes('.')) {
       setErrorMessage('Please enter a valid email address with standard @ structuring.');
-      return;
-    }
-    if (!cleanUsername) {
-      setErrorMessage('Unique Username is required.');
-      return;
-    }
-    if (cleanUsername.length < 3) {
-      setErrorMessage('Username must be at least 3 characters.');
       return;
     }
     if (!cleanPassword) {
@@ -118,13 +108,12 @@ export const LockScreen: React.FC<LockScreenProps> = ({
       // Execute asynchronous database insert query pushing fields straight into active 'profiles' table on Supabase
       const { data, error } = await supabase.from('profiles').insert([{
         email: cleanEmail,
-        username: cleanUsername,
         password: cleanPassword,
         master_password: cleanPassword,
         created_at: new Date().toISOString(),
       }]);
 
-      // Intercept server exceptions natively (such as duplicate email or username error)
+      // Intercept server exceptions natively (such as duplicate email error)
       if (error) {
         throw new Error(error.message || 'Database error while creating account profile.');
       }
@@ -132,7 +121,7 @@ export const LockScreen: React.FC<LockScreenProps> = ({
       const registeredProfile: UserProfile = {
         id: (data && data[0]?.id) || `sub-${Date.now()}`,
         email: cleanEmail,
-        username: cleanUsername,
+        username: cleanEmail.split('@')[0],
         masterPassword: cleanPassword,
         password: cleanPassword,
         duressPassword: 'decoy9999',
@@ -477,23 +466,7 @@ export const LockScreen: React.FC<LockScreenProps> = ({
               />
             </div>
 
-            {/* Field 2: Unique Username */}
-            <div>
-              <label className="block text-[11px] font-mono text-zinc-400 uppercase tracking-wider mb-1 flex items-center gap-1.5">
-                <User className="w-3.5 h-3.5 text-cyan-400" />
-                <span>Unique Username *</span>
-              </label>
-              <input
-                type="text"
-                required
-                value={signupUsername}
-                onChange={(e) => setSignupUsername(e.target.value)}
-                placeholder="e.g. operator, cipher, alex"
-                className="w-full px-3.5 py-2.5 bg-[#0f121a] border border-[#1e2436] rounded-xl text-white placeholder-zinc-500 text-xs focus:outline-none focus:border-cyan-500/60 font-mono transition-colors"
-              />
-            </div>
-
-            {/* Field 3: Master Password */}
+            {/* Field 2: Master Password */}
             <div>
               <label className="block text-[11px] font-mono text-zinc-400 uppercase tracking-wider mb-1 flex items-center justify-between">
                 <span className="flex items-center gap-1.5">
@@ -543,16 +516,16 @@ export const LockScreen: React.FC<LockScreenProps> = ({
           <form onSubmit={handleLoginSubmit} className="w-full space-y-3.5 text-left animate-in fade-in">
             <div>
               <label className="block text-[11px] font-mono text-zinc-400 uppercase tracking-wider mb-1 flex items-center gap-1.5">
-                <User className="w-3.5 h-3.5 text-cyan-400" />
-                <span>Username or Email</span>
+                <Mail className="w-3.5 h-3.5 text-cyan-400" />
+                <span>User Email</span>
               </label>
               <input
-                type="text"
+                type="email"
                 required
                 autoFocus
                 value={loginIdentifier}
                 onChange={(e) => setLoginIdentifier(e.target.value)}
-                placeholder="Username or Email"
+                placeholder="operator@mchat.network or name@email.com"
                 className="w-full px-3.5 py-2.5 bg-[#0f121a] border border-[#1e2436] rounded-xl text-white placeholder-zinc-500 text-xs focus:outline-none focus:border-cyan-500/60 font-mono transition-colors"
               />
             </div>

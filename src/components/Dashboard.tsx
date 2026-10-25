@@ -347,24 +347,55 @@ export const Dashboard: React.FC<DashboardProps> = ({
       {/* Thread List or Empty Chamber State */}
       <div className="flex-1 overflow-y-auto divide-y divide-[#131620]">
         {filteredThreads.length === 0 ? (
-          <div className="flex flex-col items-center justify-center p-8 text-center my-auto space-y-4">
-            <div className="w-12 h-12 rounded-2xl bg-[#121622] border border-[#1f2638] flex items-center justify-center text-cyan-400 shadow-xl">
-              <ShieldCheck className="w-6 h-6" />
+          searchQuery.trim() ? (
+            <div className="flex flex-col items-center justify-center p-8 text-center my-auto space-y-4">
+              <div className="w-12 h-12 rounded-2xl bg-[#121622] border border-cyan-500/30 flex items-center justify-center text-cyan-400 shadow-xl">
+                <MessageSquare className="w-6 h-6" />
+              </div>
+              <div className="space-y-1 max-w-xs">
+                <h3 className="font-semibold text-sm text-white">No active thread for "{searchQuery}"</h3>
+                <p className="text-xs text-zinc-400 leading-relaxed">
+                  Start an instant real-time conversation directly with this recipient email.
+                </p>
+              </div>
+              <button
+                onClick={() => {
+                  const clean = searchQuery.trim().toLowerCase();
+                  const targetEmail = clean.includes('@') ? clean : `${clean}@mchat.network`;
+                  onAddContact({
+                    recipientIdentifier: targetEmail,
+                    name: targetEmail.split('@')[0],
+                    behavioralInstructions: 'Direct Contact · Real-Time Network',
+                    sampleStyle: 'Hey, are you free for a quick chat?'
+                  });
+                  setSearchQuery('');
+                }}
+                className="px-4 py-2 bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-black font-semibold text-xs rounded-xl shadow-lg transition-all flex items-center gap-1.5 cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                <span>Instant Message {searchQuery}</span>
+              </button>
             </div>
-            <div className="space-y-1 max-w-xs">
-              <h3 className="font-semibold text-sm text-white">Secure Enclave Initialized</h3>
-              <p className="text-xs text-zinc-400 leading-relaxed">
-                Initial chamber state is empty. Start a new steganographic thread to begin masked messaging.
-              </p>
+          ) : (
+            <div className="flex flex-col items-center justify-center p-8 text-center my-auto space-y-4">
+              <div className="w-12 h-12 rounded-2xl bg-[#121622] border border-[#1f2638] flex items-center justify-center text-cyan-400 shadow-xl">
+                <ShieldCheck className="w-6 h-6" />
+              </div>
+              <div className="space-y-1 max-w-xs">
+                <h3 className="font-semibold text-sm text-white">Secure Enclave Initialized</h3>
+                <p className="text-xs text-zinc-400 leading-relaxed">
+                  Initial chamber state is empty. Start a new steganographic thread to begin masked messaging.
+                </p>
+              </div>
+              <button
+                onClick={() => setIsAddContactOpen(true)}
+                className="px-4 py-2 bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-black font-semibold text-xs rounded-xl shadow-lg transition-all flex items-center gap-1.5 cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                <span>Add Contact / Start Thread</span>
+              </button>
             </div>
-            <button
-              onClick={() => setIsAddContactOpen(true)}
-              className="px-4 py-2 bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-black font-semibold text-xs rounded-xl shadow-lg transition-all flex items-center gap-1.5"
-            >
-              <Plus className="w-4 h-4" />
-              <span>Add Contact / Start Thread</span>
-            </button>
-          </div>
+          )
         ) : (
           filteredThreads.map((thread) => {
             const isSelected = selectedThreadIds.includes(thread.id);

@@ -330,6 +330,8 @@ export const ChatRoom: React.FC<ChatRoomProps> = ({
         sender_name: localUsernameState,
         sender_email: currentSessionUserEmail,
         recipient_email: activeChatPartnerEmail,
+        sender_id: currentSessionUserEmail,
+        recipient_id: activeChatPartnerEmail,
         cover_message: generatedMundaneCoverTextString,
         secret_payload: trueEncryptedMessagePayloadText,
         id: msgId,

@@ -89,112 +89,125 @@ export default function App() {
   // -------------------------------------------------------------
   useEffect(() => {
     const currentEmail = (userProfile?.email || 'operator@mchat.network').trim().toLowerCase();
-    const currentUsername = (userProfile?.username || 'operator').trim().toLowerCase();
+    const sanitizedEmail = currentEmail.replace(/[^a-zA-Z0-9]/g, '_');
+
+    // Universal Recipient-Targeted Real-Time Subscription
+    // Dynamically listens across the 'messages' table for any incoming INSERT events where
+    // recipient_email matches the active session email.
+    const handleIncomingMessageRow = (newRow: SupabaseMessagePayload) => {
+      if (!newRow) return;
+
+      const senderEmail = String(newRow.sender_email || newRow.sender_name || newRow.sender || '').trim().toLowerCase();
+      const recipientEmail = String(newRow.recipient_email || newRow.recipient_id || newRow.receiver || '').trim().toLowerCase();
+      const senderName = String(newRow.sender_name || newRow.sender || senderEmail || 'Anonymous');
+
+      // Check if sender is blocked
+      if (blockedUsers.some(b => b.toLowerCase() === senderEmail || b.toLowerCase() === senderName.toLowerCase())) {
+        return;
+      }
+
+      const isIncomingForMe = recipientEmail === currentEmail;
+      const isOutboundFromMe = senderEmail === currentEmail;
+
+      // Process messages directed to or sent by this account
+      if (isIncomingForMe || isOutboundFromMe) {
+        const partnerEmail = isIncomingForMe ? senderEmail : recipientEmail;
+        const partnerDisplayName = isIncomingForMe
+          ? (senderName && !senderName.includes('@') ? senderName : (partnerEmail.includes('@') ? partnerEmail.split('@')[0] : partnerEmail))
+          : (partnerEmail.includes('@') ? partnerEmail.split('@')[0] : partnerEmail);
+
+        const coverText = newRow.cover_message !== undefined ? newRow.cover_message : (newRow.coverText || newRow.text || '');
+        const secretPayload = newRow.secret_payload !== undefined ? newRow.secret_payload : (newRow.truePayload || '');
+        const timestamp = newRow.timestamp || new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+        const messageId = newRow.id || `msg-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`;
+
+        // 1. Dynamic Channel Instantiation: Ensure thread exists or auto-instantiate for new contacts / unknown users
+        setThreads((prevThreads) => {
+          const existingIdx = prevThreads.findIndex(t => 
+            (t.recipient_email && t.recipient_email.toLowerCase() === partnerEmail) ||
+            (t.recipientIdentifier && t.recipientIdentifier.toLowerCase() === partnerEmail) ||
+            (t.contactName.toLowerCase() === partnerDisplayName.toLowerCase())
+          );
+
+          if (existingIdx >= 0) {
+            const updated = [...prevThreads];
+            updated[existingIdx] = {
+              ...updated[existingIdx],
+              lastMessage: coverText,
+              lastTimestamp: timestamp,
+              unreadCount: isIncomingForMe ? updated[existingIdx].unreadCount + 1 : updated[existingIdx].unreadCount,
+            };
+            return updated;
+          } else {
+            // Auto-create thread for newly messaging user on receiver's device
+            const newThread: ChatThread = {
+              id: `chat-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+              contactName: partnerDisplayName || 'Contact',
+              masked_name: partnerDisplayName || 'Contact',
+              recipient_email: partnerEmail,
+              recipientIdentifier: partnerEmail,
+              sender_email: currentEmail,
+              senderIdentifier: currentEmail,
+              roleOrBio: 'Direct Contact · Real-Time Network',
+              avatarSeed: partnerEmail,
+              lastMessage: coverText,
+              lastTimestamp: timestamp,
+              unreadCount: isIncomingForMe ? 1 : 0,
+              isSteganoTarget: true,
+              category: 'direct',
+              decoyMessages: [],
+              persona: {
+                ...DEFAULT_PERSONA,
+                displayName: partnerDisplayName,
+              },
+            };
+            return [newThread, ...prevThreads];
+          }
+        });
+
+        // 2. Append message to secretMessages stream
+        setSecretMessages((prevMsgs) => {
+          if (prevMsgs.some(m => m.id === messageId)) {
+            return prevMsgs;
+          }
+
+          const newMsg: SecretMessage = {
+            id: messageId,
+            chatId: newRow.chat_id || (threads.find(t => t.recipient_email?.toLowerCase() === partnerEmail)?.id || 'direct'),
+            sender: isOutboundFromMe ? 'user' : 'contact',
+            sender_email: senderEmail,
+            recipient_email: recipientEmail,
+            senderIdentifier: senderEmail,
+            receiver: recipientEmail,
+            cover_message: coverText,
+            secret_payload: secretPayload,
+            coverText: coverText,
+            truePayload: secretPayload,
+            timestamp: timestamp,
+            status: 'delivered',
+            urgencyLevel: secretPayload.length > 50 ? 'high' : 'medium',
+            isMasked: true,
+          };
+
+          return [...prevMsgs, newMsg];
+        });
+      }
+    };
 
     const channel = supabase
-      .channel('public_room')
+      .channel(`inbox_${sanitizedEmail}`)
       .on(
         'postgres_changes',
-        { event: 'INSERT', schema: 'public', table: 'messages' },
+        { event: 'INSERT', schema: 'public', table: 'messages', filter: `recipient_email=eq.${currentEmail}` },
         (payload) => {
-          const newRow = payload?.new as SupabaseMessagePayload;
-          if (!newRow) return;
-
-          const senderEmail = String(newRow.sender_email || newRow.sender_name || newRow.sender || '').trim().toLowerCase();
-          const recipientEmail = String(newRow.recipient_email || newRow.receiver || '').trim().toLowerCase();
-          const senderName = String(newRow.sender_name || newRow.sender || senderEmail || 'Anonymous');
-
-          // Check if sender is blocked
-          if (blockedUsers.some(b => b.toLowerCase() === senderEmail || b.toLowerCase() === senderName.toLowerCase())) {
-            return;
-          }
-
-          const isIncomingForMe = recipientEmail === currentEmail || recipientEmail === currentUsername;
-          const isOutboundFromMe = senderEmail === currentEmail || senderEmail === currentUsername;
-
-          // Process messages directed to or sent by this account
-          if (isIncomingForMe || isOutboundFromMe) {
-            const partnerEmail = isIncomingForMe ? senderEmail : recipientEmail;
-            const partnerDisplayName = isIncomingForMe
-              ? (senderName && !senderName.includes('@') ? senderName : (partnerEmail.includes('@') ? partnerEmail.split('@')[0] : partnerEmail))
-              : (partnerEmail.includes('@') ? partnerEmail.split('@')[0] : partnerEmail);
-
-            const coverText = newRow.cover_message !== undefined ? newRow.cover_message : (newRow.coverText || newRow.text || '');
-            const secretPayload = newRow.secret_payload !== undefined ? newRow.secret_payload : (newRow.truePayload || '');
-            const timestamp = newRow.timestamp || new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-            const messageId = newRow.id || `msg-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`;
-
-            // 1. Ensure thread exists or auto-instantiate for new contacts / unknown users
-            setThreads((prevThreads) => {
-              const existingIdx = prevThreads.findIndex(t => 
-                (t.recipient_email && t.recipient_email.toLowerCase() === partnerEmail) ||
-                (t.recipientIdentifier && t.recipientIdentifier.toLowerCase() === partnerEmail) ||
-                (t.contactName.toLowerCase() === partnerDisplayName.toLowerCase())
-              );
-
-              if (existingIdx >= 0) {
-                const updated = [...prevThreads];
-                updated[existingIdx] = {
-                  ...updated[existingIdx],
-                  lastMessage: coverText,
-                  lastTimestamp: timestamp,
-                  unreadCount: isIncomingForMe ? updated[existingIdx].unreadCount + 1 : updated[existingIdx].unreadCount,
-                };
-                return updated;
-              } else {
-                // Auto-create thread for newly messaging user
-                const newThread: ChatThread = {
-                  id: `chat-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
-                  contactName: partnerDisplayName || 'Contact',
-                  masked_name: partnerDisplayName || 'Contact',
-                  recipient_email: partnerEmail,
-                  recipientIdentifier: partnerEmail,
-                  sender_email: currentEmail,
-                  senderIdentifier: currentEmail,
-                  roleOrBio: 'Direct Contact · Real-Time Network',
-                  avatarSeed: partnerEmail,
-                  lastMessage: coverText,
-                  lastTimestamp: timestamp,
-                  unreadCount: isIncomingForMe ? 1 : 0,
-                  isSteganoTarget: true,
-                  category: 'direct',
-                  decoyMessages: [],
-                  persona: {
-                    ...DEFAULT_PERSONA,
-                    displayName: partnerDisplayName,
-                  },
-                };
-                return [newThread, ...prevThreads];
-              }
-            });
-
-            // 2. Append message to secretMessages stream
-            setSecretMessages((prevMsgs) => {
-              if (prevMsgs.some(m => m.id === messageId)) {
-                return prevMsgs;
-              }
-
-              const newMsg: SecretMessage = {
-                id: messageId,
-                chatId: newRow.chat_id || (threads.find(t => t.recipient_email?.toLowerCase() === partnerEmail)?.id || 'direct'),
-                sender: isOutboundFromMe ? 'user' : 'contact',
-                sender_email: senderEmail,
-                recipient_email: recipientEmail,
-                senderIdentifier: senderEmail,
-                receiver: recipientEmail,
-                cover_message: coverText,
-                secret_payload: secretPayload,
-                coverText: coverText,
-                truePayload: secretPayload,
-                timestamp: timestamp,
-                status: 'delivered',
-                urgencyLevel: secretPayload.length > 50 ? 'high' : 'medium',
-                isMasked: true,
-              };
-
-              return [...prevMsgs, newMsg];
-            });
-          }
+          handleIncomingMessageRow(payload?.new as SupabaseMessagePayload);
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: 'INSERT', schema: 'public', table: 'messages', filter: `sender_email=eq.${currentEmail}` },
+        (payload) => {
+          handleIncomingMessageRow(payload?.new as SupabaseMessagePayload);
         }
       )
       .subscribe();

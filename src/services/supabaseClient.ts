@@ -28,9 +28,13 @@ export type MessageRowPayload = SupabaseMessagePayload;
 // Initialize native Supabase client instance
 export const nativeSupabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
-// Active channel callbacks registry
+// Active channel callbacks registry with filter support
 type ChannelCallback = (payload: { new: SupabaseMessagePayload }) => void;
-const channelCallbacks: Set<ChannelCallback> = new Set();
+export interface ChannelSubscription {
+  filterConfig?: { event: string; schema?: string; table: string; filter?: string; [key: string]: any };
+  callback: ChannelCallback;
+}
+const channelSubscriptions: Set<ChannelSubscription> = new Set();
 const seenMessageIds: Set<string> = new Set();
 
 // Dispatch local real-time event to active subscribers
@@ -41,10 +45,28 @@ function broadcastMessageLocally(row: SupabaseMessagePayload) {
   if (seenMessageIds.has(row.id)) return;
   seenMessageIds.add(row.id);
 
-  // Notify registered callbacks
-  channelCallbacks.forEach(cb => {
+  // Notify registered subscribers, respecting Postgres change filter criteria if provided
+  channelSubscriptions.forEach(sub => {
     try {
-      cb({ new: row });
+      if (sub.filterConfig?.filter) {
+        const filterStr = sub.filterConfig.filter.trim();
+        if (filterStr.includes('=eq.')) {
+          const [col, expectedVal] = filterStr.split('=eq.');
+          const cleanExpected = (expectedVal || '').trim().toLowerCase();
+          if (col === 'recipient_email' || col === 'recipient_id') {
+            const actualRecv = (row.recipient_email || row.recipient_id || row.receiver || '').trim().toLowerCase();
+            if (actualRecv !== cleanExpected) {
+              return;
+            }
+          } else if (col === 'sender_email' || col === 'sender_id') {
+            const actualSender = (row.sender_email || row.sender_id || row.sender_name || row.sender || '').trim().toLowerCase();
+            if (actualSender !== cleanExpected) {
+              return;
+            }
+          }
+        }
+      }
+      sub.callback({ new: row });
     } catch (err) {
       console.error('[Supabase Channel] Error in subscriber callback:', err);
     }
@@ -198,16 +220,20 @@ export const supabase = {
       nativeChan = nativeSupabase.channel(channelName);
     } catch {}
 
+    const channelLocalSubs: ChannelSubscription[] = [];
+
     const channelObj = {
       on(
         eventType: string,
-        filterConfig: { event: string; schema?: string; table: string; [key: string]: any },
+        filterConfig: { event: string; schema?: string; table: string; filter?: string; [key: string]: any },
         callback: ChannelCallback
       ) {
-        // Register callback for local and broadcast events
-        channelCallbacks.add(callback);
+        // Register subscription with filter criteria for local, cross-tab, and polling events
+        const subRecord: ChannelSubscription = { filterConfig, callback };
+        channelSubscriptions.add(subRecord);
+        channelLocalSubs.push(subRecord);
 
-        // Also wire to native Supabase realtime if connected
+        // Also wire to native Supabase realtime channel if connected
         if (nativeChan) {
           try {
             nativeChan.on(eventType, filterConfig, (payload: any) => {
@@ -268,6 +294,7 @@ export const supabase = {
         return {
           unsubscribe() {
             if (pollTimer) clearInterval(pollTimer);
+            channelLocalSubs.forEach(s => channelSubscriptions.delete(s));
             if (nativeChan) {
               try { nativeChan.unsubscribe(); } catch {}
             }
