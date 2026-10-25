@@ -316,7 +316,18 @@ export const ChatRoom: React.FC<ChatRoomProps> = ({
       const msgId = `sec-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
       const timestampString = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
+      const localUsernameState = (
+        (typeof localStorage !== 'undefined' && (() => {
+          try {
+            return JSON.parse(localStorage.getItem('mchat_user_profile') || '{}')?.username;
+          } catch { return ''; }
+        })()) ||
+        currentSessionUserEmail.split('@')[0] ||
+        'operator'
+      );
+
       const supabasePayload: MessageRowPayload = {
+        sender_name: localUsernameState,
         sender_email: currentSessionUserEmail,
         recipient_email: activeChatPartnerEmail,
         cover_message: generatedMundaneCoverTextString,
@@ -328,7 +339,7 @@ export const ChatRoom: React.FC<ChatRoomProps> = ({
       };
 
       // Execute a real database insert query targeting our shared messages table on Supabase
-      await supabase.from('messages').insert(supabasePayload);
+      await supabase.from('messages').insert([supabasePayload]);
 
       const fullMessageRecord: SecretMessage = {
         id: msgId,

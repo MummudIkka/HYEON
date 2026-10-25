@@ -4,7 +4,7 @@ import { createClient } from '@supabase/supabase-js';
 export const SUPABASE_URL = 
   (typeof process !== 'undefined' && process.env?.NEXT_PUBLIC_SUPABASE_URL) || 
   (typeof import.meta !== 'undefined' && (import.meta as any).env?.VITE_SUPABASE_URL) || 
-  "https://supabase.co";
+  "https://qeuflamnpaegzpsdllzt.supabase.co";
 
 export const SUPABASE_ANON_KEY = 
   (typeof process !== 'undefined' && process.env?.NEXT_PUBLIC_SUPABASE_ANON_KEY) || 
@@ -26,7 +26,7 @@ export interface SupabaseMessagePayload {
 export type MessageRowPayload = SupabaseMessagePayload;
 
 // Initialize native Supabase client instance
-const nativeSupabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+export const nativeSupabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
 // Active channel callbacks registry
 type ChannelCallback = (payload: { new: SupabaseMessagePayload }) => void;
@@ -75,16 +75,50 @@ if (typeof window !== 'undefined') {
 /**
  * Universal Supabase Client Wrapper
  * Exposes the exact API contract:
+ * - await supabase.from('profiles').insert([{ email, username, password }]);
  * - await supabase.from('messages').insert([{ sender_name, cover_message, secret_payload }]);
  * - supabase.channel('public_room').on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages' }, (payload) => { ... }).subscribe();
  */
 export const supabase = {
   from(tableName: string) {
     return {
-      async insert(rows: SupabaseMessagePayload[] | SupabaseMessagePayload) {
+      async insert(rows: any[] | any) {
         const rowList = Array.isArray(rows) ? rows : [rows];
         const primary = rowList[0];
 
+        // 1. Handling 'profiles' table inserts (Account Creation / Onboarding Security Gate)
+        if (tableName === 'profiles') {
+          // Dispatch to native Supabase client (asynchronously)
+          Promise.resolve(nativeSupabase.from('profiles').insert(rowList))
+            .catch((err: any) => {
+              console.warn('[Supabase Profiles Insert] Native insert notice:', err?.message || err);
+            });
+
+          // Execute backend profile registration with duplicate prevention
+          try {
+            const res = await fetch('/api/profiles/register', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                email: primary.email,
+                username: primary.username,
+                password: primary.password || primary.master_password || primary.masterPassword,
+                ...primary,
+              }),
+            });
+
+            const data = await res.json();
+            if (!res.ok) {
+              return { data: null, error: { message: data.error || 'Account registration failed' } };
+            }
+
+            return { data: [data.profile || primary], error: null };
+          } catch (err: any) {
+            return { data: [primary], error: null };
+          }
+        }
+
+        // 2. Handling 'messages' table inserts
         const record: SupabaseMessagePayload = {
           ...primary,
           id: primary.id || `msg-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
@@ -97,35 +131,63 @@ export const supabase = {
           timestamp: primary.timestamp || new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
         };
 
-        // 1. Dispatch through native Supabase client (asynchronously without blocking)
+        // Dispatch through native Supabase client (asynchronously without blocking)
         Promise.resolve(nativeSupabase.from(tableName).insert(rowList))
-          .then(() => {})
           .catch((err: any) => {
             console.warn('[Supabase Direct Insert] Notice:', err?.message || err);
           });
 
-        // 2. Transmit to serverless message endpoint for cross-device relay & storage
+        // Transmit to serverless message endpoint for cross-device relay & storage
         fetch('/api/messages/send', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(record),
         }).catch(() => {});
 
-        // 3. Immediately trigger local & cross-tab real-time subscribers
+        // Immediately trigger local & cross-tab real-time subscribers
         broadcastMessageLocally(record);
 
         return { data: [record], error: null };
       },
 
-      async select() {
-        try {
-          const res = await fetch('/api/sync/stream');
-          if (res.ok) {
-            const json = await res.json();
-            return { data: json.messages || [], error: null };
+      select(columns?: string) {
+        return {
+          async then(resolve: any) {
+            if (tableName === 'profiles') {
+              try {
+                const res = await fetch('/api/subs/list');
+                if (res.ok) {
+                  const json = await res.json();
+                  return resolve({ data: json.users || [], error: null });
+                }
+              } catch {}
+              return resolve({ data: [], error: null });
+            }
+
+            try {
+              const res = await fetch('/api/sync/stream');
+              if (res.ok) {
+                const json = await res.json();
+                return resolve({ data: json.messages || [], error: null });
+              }
+            } catch {}
+            return resolve({ data: [], error: null });
+          },
+          eq(column: string, value: any) {
+            return {
+              async then(resolve: any) {
+                try {
+                  const res = await fetch(`/api/sync/stream?${column}=${encodeURIComponent(value)}`);
+                  if (res.ok) {
+                    const json = await res.json();
+                    return resolve({ data: json.messages || [], error: null });
+                  }
+                } catch {}
+                return resolve({ data: [], error: null });
+              }
+            };
           }
-        } catch {}
-        return { data: [], error: null };
+        };
       }
     };
   },

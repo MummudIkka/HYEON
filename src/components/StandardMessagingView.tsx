@@ -22,6 +22,7 @@ import {
 import { StandardChatThread, StandardMessage } from '../types';
 import { INITIAL_STANDARD_THREADS } from '../data/mockData';
 import { sendPuterRoomMessage, subscribePuterRoom, formatPuterRoomKey } from '../services/puterService';
+import { supabase } from '../services/supabaseClient';
 
 interface StandardMessagingViewProps {
   onLockApp: () => void;
@@ -125,8 +126,48 @@ export const StandardMessagingView: React.FC<StandardMessagingViewProps> = ({
       }
     });
 
+    // Active Supabase Realtime channel listener for standard chat partition
+    const channel = supabase
+      .channel('public_room')
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages' }, (payload) => {
+        const row = payload?.new;
+        if (!row) return;
+
+        const sender = String(row.sender_name || row.sender || row.sender_email || '').toLowerCase();
+        const receiver = String(row.recipient_email || row.receiver || '').toLowerCase();
+        const myName = currentUser.toLowerCase();
+
+        // Only process if intended for current user and sent by target or other user
+        if ((receiver === myName || receiver === targetUsername.toLowerCase()) && sender !== myName) {
+          const incomingText = row.cover_message !== undefined ? row.cover_message : (row.secret_payload || row.text || '');
+          const incomingMsg: StandardMessage = {
+            id: row.id || `std-sb-${Date.now()}`,
+            sender: row.sender_name || sender,
+            senderName: row.sender_name || sender,
+            text: incomingText,
+            timestamp: row.timestamp || new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+            isUser: false,
+          };
+
+          setThreads(prev => prev.map(t => {
+            if (t.id === `std-direct-${targetUsername}` || t.title.toLowerCase() === sender || t.id === selectedThreadId) {
+              if (t.messages.some(m => m.id === incomingMsg.id)) return t;
+              return {
+                ...t,
+                messages: [...t.messages, incomingMsg],
+                lastMessage: `${incomingMsg.senderName}: ${incomingText}`,
+                lastTimestamp: incomingMsg.timestamp,
+              };
+            }
+            return t;
+          }));
+        }
+      })
+      .subscribe();
+
     return () => {
       cleanup();
+      channel.unsubscribe();
     };
   }, [currentUser, targetUsername, selectedThreadId]);
 
@@ -159,6 +200,21 @@ export const StandardMessagingView: React.FC<StandardMessagingViewProps> = ({
       }
       return t;
     }));
+
+    // Execute real database insert query targeting live 'messages' table on Supabase
+    try {
+      await supabase.from('messages').insert([{ 
+        sender_name: currentUser, 
+        cover_message: textPayload, 
+        secret_payload: textPayload,
+        sender_email: currentUser,
+        recipient_email: targetUsername || selectedThread.title,
+        status: 'delivered',
+        partition: 'standard'
+      }]);
+    } catch (err) {
+      console.warn('[Standard View Supabase Insert]:', err);
+    }
 
     // Broadcast over Puter.js Key-Value bus dynamically
     if (targetUsername) {

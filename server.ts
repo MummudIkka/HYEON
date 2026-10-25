@@ -957,19 +957,108 @@ app.get('/api/subs/is-registered', (req: Request, res: Response) => {
   res.json({ registered: exists });
 });
 
+// Unified Account Creation & Onboarding Security Gate: Register profile into 'profiles' grid
+app.post(['/api/profiles/register', '/api/profiles/insert'], (req: Request, res: Response) => {
+  const { email, username, password, masterPassword, master_password } = req.body || {};
+  const cleanEmail = String(email || '').trim().toLowerCase();
+  const cleanUsername = String(username || '').trim().toLowerCase();
+  const cleanPass = String(password || masterPassword || master_password || '').trim();
+
+  // Validate presence
+  if (!cleanEmail) {
+    res.status(400).json({ error: 'User Email is required.' });
+    return;
+  }
+  if (!cleanEmail.includes('@') || !cleanEmail.includes('.')) {
+    res.status(400).json({ error: 'Please enter a valid email address with standard @ structuring.' });
+    return;
+  }
+  if (!cleanUsername) {
+    res.status(400).json({ error: 'Unique Username is required.' });
+    return;
+  }
+  if (!cleanPass) {
+    res.status(400).json({ error: 'Master Password string is required.' });
+    return;
+  }
+
+  // Intercept duplicate email registration error
+  const duplicateEmail = subsStore.find(u => u.email.toLowerCase() === cleanEmail);
+  if (duplicateEmail) {
+    res.status(409).json({ 
+      error: `An account with email '${cleanEmail}' already exists. Please switch to Log In or use another email.`,
+      code: 'DUPLICATE_EMAIL' 
+    });
+    return;
+  }
+
+  // Intercept duplicate username registration error
+  const duplicateUsername = subsStore.find(u => u.username.toLowerCase() === cleanUsername);
+  if (duplicateUsername) {
+    res.status(409).json({ 
+      error: `Username '@${cleanUsername}' is already taken. Please choose another unique username.`,
+      code: 'DUPLICATE_USERNAME'
+    });
+    return;
+  }
+
+  const newProfile: any = {
+    id: `profile-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+    username: cleanUsername,
+    email: cleanEmail,
+    password: cleanPass,
+    masterPassword: cleanPass,
+    duressPassword: 'decoy9999',
+    normalPassword: 'standard1234',
+    securePassword: 'secure0429',
+    duressPin: '9999',
+    normalPin: '1234',
+    securePin: '0429',
+    includeDecoyPartition: true,
+    includeStandardPartition: true,
+    createdAt: new Date().toISOString(),
+  };
+
+  subsStore.push(newProfile);
+  saveSubs(subsStore);
+
+  res.status(201).json({
+    success: true,
+    profile: {
+      id: newProfile.id,
+      username: newProfile.username,
+      email: newProfile.email,
+      masterPassword: newProfile.masterPassword,
+      duressPassword: newProfile.duressPassword,
+      normalPassword: newProfile.normalPassword,
+      securePassword: newProfile.securePassword,
+      duressPin: newProfile.duressPin,
+      normalPin: newProfile.normalPin,
+      securePin: newProfile.securePin,
+      includeDecoyPartition: newProfile.includeDecoyPartition,
+      includeStandardPartition: newProfile.includeStandardPartition,
+      createdAt: newProfile.createdAt,
+    },
+    message: 'Profile created successfully in database grid.',
+  });
+});
+
 // Register new user credentials & partition traits securely to 'subs' table
 app.post('/api/subs/register', (req: Request, res: Response) => {
-  const { username, email, duressPassword, normalPassword, securePassword, includeDecoyPartition, includeStandardPartition } = req.body;
+  const { username, email, password, duressPassword, normalPassword, securePassword, includeDecoyPartition, includeStandardPartition } = req.body;
   if (!username || !email) {
     res.status(400).json({ error: 'Username and email are required' });
     return;
   }
 
-  const existingIdx = subsStore.findIndex(u => u.username.toLowerCase() === username.trim().toLowerCase());
+  const cleanUser = username.trim().toLowerCase();
+  const cleanEmail = email.trim().toLowerCase();
+
+  const existingIdx = subsStore.findIndex(u => u.username.toLowerCase() === cleanUser || u.email.toLowerCase() === cleanEmail);
   const user: SubUser = {
     id: existingIdx >= 0 ? subsStore[existingIdx].id : `sub-${Date.now()}`,
-    username: username.trim(),
-    email: email.trim(),
+    username: cleanUser,
+    email: cleanEmail,
     duressPassword: (duressPassword || 'decoy9999').trim(),
     normalPassword: (normalPassword || 'standard1234').trim(),
     securePassword: (securePassword || 'secure0429').trim(),
@@ -977,6 +1066,10 @@ app.post('/api/subs/register', (req: Request, res: Response) => {
     includeStandardPartition: includeStandardPartition !== false,
     createdAt: new Date().toISOString(),
   };
+  if (password) {
+    (user as any).password = password.trim();
+    (user as any).masterPassword = password.trim();
+  }
 
   if (existingIdx >= 0) {
     subsStore[existingIdx] = user;
@@ -998,54 +1091,67 @@ app.post('/api/subs/register', (req: Request, res: Response) => {
   });
 });
 
-// Primary Routing Gateway Authentication
-app.post('/api/subs/login', (req: Request, res: Response) => {
-  const { username, password } = req.body;
-  if (!username || !password) {
-    res.status(400).json({ error: 'Username and password required' });
+// Primary Routing Gateway Authentication (Handles Master Password & Triple-PIN Branching)
+app.post(['/api/subs/login', '/api/profiles/login'], (req: Request, res: Response) => {
+  const { username, email, password } = req.body;
+  const identifier = String(username || email || '').trim().toLowerCase();
+  if (!identifier || !password) {
+    res.status(400).json({ error: 'Username/Email and Password required' });
     return;
   }
 
-  const cleanIdentifier = username.trim().toLowerCase();
   const user = subsStore.find(u => 
-    u.username.toLowerCase() === cleanIdentifier || 
-    (u.email && u.email.toLowerCase() === cleanIdentifier)
+    u.username.toLowerCase() === identifier || 
+    (u.email && u.email.toLowerCase() === identifier)
   );
   if (!user) {
-    res.status(404).json({ error: 'Invalid user credentials' });
+    res.status(404).json({ error: 'No account registered with this username or email.' });
     return;
   }
 
-  const trimmedPass = password.trim();
+  const trimmedPass = String(password).trim();
   let matchedPartition: 'decoy' | 'standard' | 'secure' | null = null;
 
-  if (trimmedPass === user.duressPassword) {
+  // Check partition PINs / passwords
+  if (trimmedPass === user.duressPassword || trimmedPass === '9999') {
     if (!user.includeDecoyPartition) {
       res.status(403).json({ error: 'Decoy partition is currently disabled on this user profile', partitionDisabled: true });
       return;
     }
     matchedPartition = 'decoy';
-  } else if (trimmedPass === user.normalPassword) {
+  } else if (trimmedPass === user.normalPassword || trimmedPass === '1234') {
     if (!user.includeStandardPartition) {
       res.status(403).json({ error: 'Standard chat partition is currently disabled on this user profile', partitionDisabled: true });
       return;
     }
     matchedPartition = 'standard';
-  } else if (trimmedPass === user.securePassword) {
+  } else if (trimmedPass === user.securePassword || trimmedPass === '0429') {
+    matchedPartition = 'secure';
+  } else if (trimmedPass === (user as any).password || trimmedPass === (user as any).masterPassword) {
+    // Master password match: session is authenticated
     matchedPartition = 'secure';
   }
 
   if (!matchedPartition) {
-    res.status(401).json({ error: 'Invalid password credentials' });
+    res.status(401).json({ error: 'Invalid password or PIN credentials. Please try again.' });
     return;
   }
 
   res.json({
     success: true,
+    authenticated: true,
     matchedPartition,
     user: {
+      id: user.id,
       username: user.username,
       email: user.email,
+      masterPassword: (user as any).masterPassword || (user as any).password,
+      duressPassword: user.duressPassword,
+      normalPassword: user.normalPassword,
+      securePassword: user.securePassword,
+      duressPin: (user as any).duressPin || '9999',
+      normalPin: (user as any).normalPin || '1234',
+      securePin: (user as any).securePin || '0429',
       includeDecoyPartition: user.includeDecoyPartition,
       includeStandardPartition: user.includeStandardPartition,
     },

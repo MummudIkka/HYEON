@@ -3,14 +3,19 @@ export type AuthRoutingProfile = 'onboarding' | 'locked' | 'decoy' | 'standard' 
 export interface UserProfile {
   id: string;
   email: string;
+  username?: string;
+  masterPassword?: string;
+  password?: string;
   duressPassword: string; // Decoy partition trigger
   normalPassword: string; // Standard chat partition trigger
   securePassword: string; // Secure enclave trigger
+  duressPin?: string;     // e.g. "9999"
+  normalPin?: string;     // e.g. "1234"
+  securePin?: string;     // e.g. "0429"
   includeDecoyPartition: boolean;
   includeStandardPartition: boolean;
   hasCompletedOnboarding: boolean;
   createdAt: string;
-  username?: string; // Optional backwards compatibility shim only
 }
 
 export interface DecoyCustomConfig {
