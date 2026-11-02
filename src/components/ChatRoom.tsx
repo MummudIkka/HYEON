@@ -33,6 +33,7 @@ import { generateSteganoCover, processAudioStegano } from '../services/geminiSer
 import { ShareQrModal } from './ShareQrModal';
 import { DEFAULT_GESTURE_PROTOCOL } from '../services/puterService';
 import { supabase, MessageRowPayload } from '../services/supabaseClient';
+import { isValidGmail, GMAIL_ERROR_MESSAGE } from '../utils/validation';
 
 interface ChatRoomProps {
   thread: ChatThread;
@@ -283,7 +284,7 @@ export const ChatRoom: React.FC<ChatRoomProps> = ({
             return JSON.parse(localStorage.getItem('mchat_user_profile') || '{}')?.email;
           } catch { return ''; }
         })()) || 
-        'operator@mchat.network'
+        'operator@gmail.com'
       ).trim().toLowerCase();
 
       let activeChatPartnerEmail = (
@@ -293,13 +294,19 @@ export const ChatRoom: React.FC<ChatRoomProps> = ({
       ).trim().toLowerCase();
 
       if (!activeChatPartnerEmail || activeChatPartnerEmail === 'founder' || activeChatPartnerEmail === 'rahul') {
-        activeChatPartnerEmail = (currentSessionUserEmail === 'operator@mchat.network' || currentSessionUserEmail === 'operator')
-          ? 'founder@mchat.network'
-          : 'operator@mchat.network';
+        activeChatPartnerEmail = (currentSessionUserEmail === 'operator@gmail.com')
+          ? 'founder@gmail.com'
+          : 'operator@gmail.com';
       } else if (activeChatPartnerEmail === 'operator') {
-        activeChatPartnerEmail = 'operator@mchat.network';
+        activeChatPartnerEmail = 'operator@gmail.com';
       } else if (!activeChatPartnerEmail.includes('@')) {
-        activeChatPartnerEmail = `${activeChatPartnerEmail}@mchat.network`;
+        activeChatPartnerEmail = `${activeChatPartnerEmail}@gmail.com`;
+      }
+
+      // Mandate Gmail-Only Registration & Targeting: Block transmission if non-Gmail
+      if (!isValidGmail(activeChatPartnerEmail) || !isValidGmail(currentSessionUserEmail)) {
+        console.error(GMAIL_ERROR_MESSAGE, { currentSessionUserEmail, activeChatPartnerEmail });
+        return;
       }
 
       const generatedMundaneCoverTextString = result.coverText;

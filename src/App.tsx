@@ -23,11 +23,12 @@ import { NetworkInspectorModal } from './components/NetworkInspectorModal';
 import { ApiKeyModal } from './components/ApiKeyModal';
 import { supabase, SupabaseMessagePayload } from './services/supabaseClient';
 import { enclaveMemoryManager } from './utils/enclaveMemoryManager';
+import { isValidGmail } from './utils/validation';
 
 const DEFAULT_USER_PROFILE: UserProfile = {
   id: 'sub-operator',
   username: 'operator',
-  email: 'operator@mchat.network',
+  email: 'operator@gmail.com',
   securePassword: 'secure0429',
   normalPassword: 'standard1234',
   duressPassword: 'decoy9999',
@@ -46,7 +47,10 @@ export default function App() {
     try {
       const stored = localStorage.getItem('mchat_user_profile');
       if (stored) {
-        return JSON.parse(stored);
+        const parsed = JSON.parse(stored);
+        if (parsed && typeof parsed.email === 'string' && isValidGmail(parsed.email)) {
+          return parsed;
+        }
       }
     } catch {}
     return DEFAULT_USER_PROFILE;
@@ -88,7 +92,7 @@ export default function App() {
   // events for unknown users & new contacts in real time without refresh
   // -------------------------------------------------------------
   useEffect(() => {
-    const currentEmail = (userProfile?.email || 'operator@mchat.network').trim().toLowerCase();
+    const currentEmail = (userProfile?.email && isValidGmail(userProfile.email) ? userProfile.email : 'operator@gmail.com').trim().toLowerCase();
     const sanitizedEmail = currentEmail.replace(/[^a-zA-Z0-9]/g, '_');
 
     // Universal Recipient-Targeted Real-Time Subscription
@@ -100,6 +104,12 @@ export default function App() {
       const senderEmail = String(newRow.sender_email || newRow.sender_name || newRow.sender || '').trim().toLowerCase();
       const recipientEmail = String(newRow.recipient_email || newRow.recipient_id || newRow.receiver || '').trim().toLowerCase();
       const senderName = String(newRow.sender_name || newRow.sender || senderEmail || 'Anonymous');
+
+      // Mandate Gmail-Only Registration and Targeting:
+      // Verify incoming message targets and senders are valid Gmail addresses
+      if (!isValidGmail(recipientEmail) || !isValidGmail(senderEmail)) {
+        return;
+      }
 
       // Check if sender is blocked
       if (blockedUsers.some(b => b.toLowerCase() === senderEmail || b.toLowerCase() === senderName.toLowerCase())) {
@@ -270,7 +280,13 @@ export default function App() {
     sampleStyle: string;
   }) => {
     const cleanId = contact.recipientIdentifier.trim().toLowerCase();
-    const cleanName = contact.name.trim() || (cleanId.includes('@') ? cleanId.split('@')[0] : cleanId);
+    // Mandate Gmail-Only Registration & Targeting
+    if (!isValidGmail(cleanId)) {
+      console.warn('Blocked adding non-gmail contact:', cleanId);
+      return;
+    }
+
+    const cleanName = contact.name.trim() || cleanId.split('@')[0];
 
     // Check if thread already exists
     const existing = threads.find(t => 
@@ -283,14 +299,16 @@ export default function App() {
       return;
     }
 
+    const currentSender = userProfile?.email || 'operator@gmail.com';
+
     const newThread: ChatThread = {
       id: `chat-${Date.now()}`,
       contactName: cleanName,
       masked_name: cleanName,
       recipient_email: cleanId,
       recipientIdentifier: cleanId,
-      sender_email: userProfile?.email || 'operator@mchat.network',
-      senderIdentifier: userProfile?.email || 'operator@mchat.network',
+      sender_email: currentSender,
+      senderIdentifier: currentSender,
       roleOrBio: contact.behavioralInstructions || 'Direct Contact · Enclave Sync',
       avatarSeed: cleanId,
       lastMessage: 'Secure channel initialized',

@@ -10,6 +10,7 @@ import {
   Sliders, 
   Lock, 
   ShieldCheck, 
+  ShieldAlert,
   Plus,
   Settings,
   X,
@@ -23,6 +24,7 @@ import {
   UserCheck
 } from 'lucide-react';
 import { ChatThread, PersonaConfig, UserProfile } from '../types';
+import { isValidGmail, GMAIL_ERROR_MESSAGE } from '../utils/validation';
 
 interface DashboardProps {
   threads: ChatThread[];
@@ -73,6 +75,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
   // Add Contact Modal State (Recipient Username/Email + Masking Cover Profile)
   const [isAddContactOpen, setIsAddContactOpen] = useState(false);
   const [recipientIdentifier, setRecipientIdentifier] = useState('');
+  const [contactError, setContactError] = useState<string | null>(null);
   const [newContactName, setNewContactName] = useState('Alex');
   const [newBehavioralInstructions, setNewBehavioralInstructions] = useState('Casual everyday friend, talks about work, coffee, and weekend sports');
   const [newSampleStyle, setNewSampleStyle] = useState('Hey, did you catch the game earlier? Free for a quick coffee?');
@@ -82,6 +85,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
   // Load registered users from subs table when modal opens
   React.useEffect(() => {
     if (isAddContactOpen) {
+      setContactError(null);
       fetch('/api/subs/list')
         .then(res => res.json())
         .then(data => {
@@ -159,13 +163,20 @@ export const Dashboard: React.FC<DashboardProps> = ({
 
   const handleCreateContactSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const cleanId = recipientIdentifier.trim();
+    setContactError(null);
+    const cleanId = recipientIdentifier.trim().toLowerCase();
     if (!cleanId) return;
 
-    // A user can simply type the username or email to start chatting!
+    // Mandate Gmail-Only Registration & Targeting
+    if (!isValidGmail(cleanId)) {
+      setContactError(GMAIL_ERROR_MESSAGE);
+      return;
+    }
+
+    // A user can simply type their Gmail address to start chatting
     const derivedName = (newContactName.trim() && newContactName.trim() !== 'Alex')
       ? newContactName.trim()
-      : (cleanId.includes('@') ? cleanId.split('@')[0] : cleanId.charAt(0).toUpperCase() + cleanId.slice(1));
+      : cleanId.split('@')[0];
 
     onAddContact({
       recipientIdentifier: cleanId,
@@ -175,6 +186,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
     });
 
     setRecipientIdentifier('');
+    setContactError(null);
     setNewContactName('Alex');
     setNewBehavioralInstructions('');
     setNewSampleStyle('');
@@ -361,10 +373,15 @@ export const Dashboard: React.FC<DashboardProps> = ({
               <button
                 onClick={() => {
                   const clean = searchQuery.trim().toLowerCase();
-                  const targetEmail = clean.includes('@') ? clean : `${clean}@mchat.network`;
+                  if (!isValidGmail(clean)) {
+                    setRecipientIdentifier(clean);
+                    setContactError(GMAIL_ERROR_MESSAGE);
+                    setIsAddContactOpen(true);
+                    return;
+                  }
                   onAddContact({
-                    recipientIdentifier: targetEmail,
-                    name: targetEmail.split('@')[0],
+                    recipientIdentifier: clean,
+                    name: clean.split('@')[0],
                     behavioralInstructions: 'Direct Contact · Real-Time Network',
                     sampleStyle: 'Hey, are you free for a quick chat?'
                   });
@@ -442,7 +459,10 @@ export const Dashboard: React.FC<DashboardProps> = ({
       {/* Prominent Floating Action Button (FAB) for Add Contact */}
       <div className="absolute bottom-5 right-5 z-20">
         <button
-          onClick={() => setIsAddContactOpen(true)}
+          onClick={() => {
+            setContactError(null);
+            setIsAddContactOpen(true);
+          }}
           className="w-12 h-12 rounded-full bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-black flex items-center justify-center shadow-2xl transition-transform hover:scale-110 active:scale-95 border border-cyan-400/50"
           title="Add Contact / Start New Thread"
         >
@@ -460,7 +480,10 @@ export const Dashboard: React.FC<DashboardProps> = ({
                 <h3 className="font-semibold text-sm text-white">Start a New Chat</h3>
               </div>
               <button
-                onClick={() => setIsAddContactOpen(false)}
+                onClick={() => {
+                  setContactError(null);
+                  setIsAddContactOpen(false);
+                }}
                 className="p-1 rounded-lg text-zinc-400 hover:text-white hover:bg-[#1a2132] transition-colors"
               >
                 <X className="w-4 h-4" />
@@ -468,26 +491,55 @@ export const Dashboard: React.FC<DashboardProps> = ({
             </div>
 
             <form onSubmit={handleCreateContactSubmit} className="p-5 space-y-4 text-xs">
+              {/* Technical Error Message Layout */}
+              {contactError && (
+                <div className="p-3.5 rounded-xl bg-gradient-to-r from-rose-950/40 via-[#181119] to-rose-950/30 border border-rose-500/50 shadow-[0_0_20px_rgba(244,63,94,0.18)] text-left animate-in fade-in slide-in-from-top-1 duration-200">
+                  <div className="flex items-start gap-3">
+                    <div className="p-1.5 rounded-lg bg-rose-500/20 border border-rose-500/40 text-rose-400 mt-0.5 shrink-0">
+                      <ShieldAlert className="w-4 h-4" />
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center gap-2 font-mono text-[10px] uppercase tracking-wider text-rose-400 font-bold">
+                        <span>Partition Protocol Security Alert</span>
+                        <span className="px-1.5 py-0.2 rounded bg-rose-500/20 text-rose-300 text-[9px] border border-rose-500/30">
+                          GMAIL-ONLY-ENCLAVE
+                        </span>
+                      </div>
+                      <p className="text-xs text-rose-200 mt-1 font-mono leading-relaxed">
+                        {contactError}
+                      </p>
+                      <div className="mt-2 pt-2 border-t border-rose-500/20 flex items-center justify-between text-[10px] font-mono text-zinc-400">
+                        <span className="text-zinc-500">Allowed Domain:</span>
+                        <span className="text-cyan-300 bg-cyan-950/50 px-1.5 py-0.5 rounded border border-cyan-500/30 font-semibold">@gmail.com</span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+
               {/* Recipient User Email (Used strictly for delivery routing) */}
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between">
                   <label className="block text-[11px] font-mono text-cyan-300 uppercase tracking-wider">
-                    Recipient Email Address *
+                    Recipient Gmail Address *
                   </label>
-                  <span className="text-[10px] font-mono text-zinc-500">Real-Time Delivery</span>
+                  <span className="text-[10px] font-mono text-zinc-500">Gmail Gateway</span>
                 </div>
                 <input
                   type="email"
                   required
                   autoFocus
                   value={recipientIdentifier}
-                  onChange={(e) => setRecipientIdentifier(e.target.value)}
-                  placeholder="e.g. founder@mchat.network, operator@mchat.network, or user@email.com"
+                  onChange={(e) => {
+                    setRecipientIdentifier(e.target.value);
+                    if (contactError) setContactError(null);
+                  }}
+                  placeholder="e.g. founder@gmail.com, operator@gmail.com, or user@gmail.com"
                   className="w-full px-3.5 py-2.5 bg-[#121622] border border-[#222a3d] focus:border-cyan-500/60 rounded-xl text-white text-xs placeholder-zinc-500 focus:outline-none"
                 />
 
-                <p className="text-[11px] text-zinc-400 leading-relaxed">
-                  Enter the email address of the person you want to chat with. Messages travel directly to their screen without requiring preexisting contact approval.
+                <p className="text-[11px] text-zinc-400 leading-relaxed font-mono">
+                  Enter the Gmail address of the person you want to chat with. Only verified <code className="text-cyan-300">@gmail.com</code> accounts are permitted.
                 </p>
 
                 {/* Registered Network Users Quick Pill selector */}
@@ -495,13 +547,21 @@ export const Dashboard: React.FC<DashboardProps> = ({
                   <div className="pt-1">
                     <span className="text-[10px] text-zinc-500 font-mono">Quick-Select Registered Accounts:</span>
                     <div className="flex flex-wrap gap-1.5 mt-1">
-                      {registeredUsers.map((u) => {
-                        const targetEmail = u.email || `${u.username}@mchat.network`;
-                        return (
+                      {registeredUsers
+                        .map(u => {
+                          const rawEmail = u.email || `${u.username}@gmail.com`;
+                          return rawEmail.toLowerCase().endsWith('@gmail.com') ? rawEmail.toLowerCase() : `${rawEmail.split('@')[0]}@gmail.com`;
+                        })
+                        .filter(isValidGmail)
+                        .slice(0, 8)
+                        .map((targetEmail) => (
                           <button
                             key={targetEmail}
                             type="button"
-                            onClick={() => setRecipientIdentifier(targetEmail)}
+                            onClick={() => {
+                              setRecipientIdentifier(targetEmail);
+                              if (contactError) setContactError(null);
+                            }}
                             className={`px-2 py-0.5 text-[10px] rounded-md font-mono border transition-all ${
                               recipientIdentifier.toLowerCase() === targetEmail.toLowerCase()
                                 ? 'bg-cyan-500/20 text-cyan-300 border-cyan-500/40'
@@ -510,8 +570,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                           >
                             {targetEmail}
                           </button>
-                        );
-                      })}
+                        ))}
                     </div>
                   </div>
                 )}

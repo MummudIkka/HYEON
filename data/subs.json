@@ -2,7 +2,7 @@
   {
     "id": "sub-default-1",
     "username": "operator",
-    "email": "operator@mchat.network",
+    "email": "operator@gmail.com",
     "duressPassword": "decoy9999",
     "normalPassword": "standard1234",
     "securePassword": "secure0429",
@@ -13,7 +13,7 @@
   {
     "id": "sub-default-2",
     "username": "founder",
-    "email": "founder@mchat.network",
+    "email": "founder@gmail.com",
     "duressPassword": "decoy9999",
     "normalPassword": "standard1234",
     "securePassword": "secure0429",
@@ -24,23 +24,23 @@
   {
     "id": "sub-sandbox-test_sender-1792661941737",
     "username": "test_sender",
-    "email": "test_sender@mchat.network",
+    "email": "test_sender@gmail.com",
     "duressPassword": "decoy9999",
     "normalPassword": "standard1234",
     "securePassword": "secure0429",
     "includeDecoyPartition": true,
     "includeStandardPartition": true,
-    "createdAt": "2026-10-25T09:45:13.776Z"
+    "createdAt": "2026-11-02T11:51:17.455Z"
   },
   {
     "id": "sub-sandbox-test_recipient-1792661941737",
     "username": "test_recipient",
-    "email": "test_recipient@mchat.network",
+    "email": "test_recipient@gmail.com",
     "duressPassword": "decoy9999",
     "normalPassword": "standard1234",
     "securePassword": "secure0429",
     "includeDecoyPartition": true,
     "includeStandardPartition": true,
-    "createdAt": "2026-10-25T09:45:13.776Z"
+    "createdAt": "2026-11-02T11:51:17.455Z"
   }
 ]

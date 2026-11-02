@@ -32,7 +32,7 @@ async function executeTestSuiteCLI() {
   console.log('   MCHAT AUTOMATED TRANSMISSION TEST SUITE & PIPELINE VALIDATOR');
   console.log('===============================================================\n');
   console.log(`[Target Server]: ${SERVER_BASE}`);
-  console.log(`[Accounts]: Alpha ('test_sender') -> Beta ('test_recipient')`);
+  console.log(`[Accounts]: Alpha ('test_sender@gmail.com') -> Beta ('test_recipient@gmail.com')`);
   console.log(`[SLA Threshold]: 3.0 Seconds (3000ms)\n`);
 
   const overallStart = Date.now();
@@ -51,8 +51,8 @@ async function executeTestSuiteCLI() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          sender: 'test_sender',
-          recipient: 'test_recipient',
+          sender: 'test_sender@gmail.com',
+          recipient: 'test_recipient@gmail.com',
           maxIterations: 1, // evaluate this iteration directly
         }),
       });
@@ -86,7 +86,7 @@ async function executeTestSuiteCLI() {
         await fetch(`${SERVER_BASE}/api/test/wipe-sandbox`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ sender: 'test_sender', recipient: 'test_recipient' }),
+          body: JSON.stringify({ sender: 'test_sender@gmail.com', recipient: 'test_recipient@gmail.com' }),
         }).catch(() => {});
         await new Promise(r => setTimeout(r, 500));
       }

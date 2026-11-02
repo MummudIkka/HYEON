@@ -18,10 +18,12 @@ import {
   Radio,
   Sliders,
   ShieldCheck,
+  ShieldAlert,
   GraduationCap
 } from 'lucide-react';
 import { AuthRoutingProfile, UserProfile } from '../types';
 import { supabase } from '../services/supabaseClient';
+import { isValidGmail, GMAIL_ERROR_MESSAGE } from '../utils/validation';
 
 interface LockScreenProps {
   onAuthenticate: (partition: Exclude<AuthRoutingProfile, 'locked' | 'onboarding'>) => void;
@@ -40,7 +42,12 @@ export const LockScreen: React.FC<LockScreenProps> = ({
   const [activeTab, setActiveTab] = useState<'login' | 'signup'>('login');
 
   // Log In Form State
-  const [loginIdentifier, setLoginIdentifier] = useState(userProfile?.email || 'operator@mchat.network');
+  const [loginIdentifier, setLoginIdentifier] = useState(() => {
+    if (userProfile?.email && userProfile.email.toLowerCase().endsWith('@gmail.com')) {
+      return userProfile.email.toLowerCase();
+    }
+    return 'operator@gmail.com';
+  });
   const [loginPassword, setLoginPassword] = useState('');
   const [showLoginPassword, setShowLoginPassword] = useState(false);
 
@@ -84,13 +91,13 @@ export const LockScreen: React.FC<LockScreenProps> = ({
     const cleanEmail = signupEmail.trim().toLowerCase();
     const cleanPassword = signupPassword.trim();
 
-    // Frontend validation checks
+    // Frontend validation checks: Mandate Gmail-Only Registration
     if (!cleanEmail) {
       setErrorMessage('User Email is required.');
       return;
     }
-    if (!cleanEmail.includes('@') || !cleanEmail.includes('.')) {
-      setErrorMessage('Please enter a valid email address with standard @ structuring.');
+    if (!isValidGmail(cleanEmail)) {
+      setErrorMessage(GMAIL_ERROR_MESSAGE);
       return;
     }
     if (!cleanPassword) {
@@ -166,7 +173,13 @@ export const LockScreen: React.FC<LockScreenProps> = ({
     const cleanPass = loginPassword.trim();
 
     if (!cleanIdentifier || !cleanPass) {
-      setErrorMessage('Please enter both your Username/Email and Password or Partition PIN.');
+      setErrorMessage('Please enter both your User Email and Password or Partition PIN.');
+      return;
+    }
+
+    // Mandate Gmail-Only Entry: Block non-Gmail formats immediately
+    if (!isValidGmail(cleanIdentifier)) {
+      setErrorMessage(GMAIL_ERROR_MESSAGE);
       return;
     }
 
@@ -296,14 +309,19 @@ export const LockScreen: React.FC<LockScreenProps> = ({
     setEnteredToken('');
     setRecoveryStep('dispatched');
 
-    const targetEmail = userProfile?.email || 'operator@mchat.network';
+    const targetEmail = (loginIdentifier.trim().toLowerCase() || userProfile?.email || 'operator@gmail.com').trim().toLowerCase();
+
+    if (!isValidGmail(targetEmail)) {
+      setErrorMessage(GMAIL_ERROR_MESSAGE);
+      return;
+    }
 
     try {
       const res = await fetch('/api/subs/request-recovery', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          username: loginIdentifier.trim(),
+          username: targetEmail.split('@')[0],
           email: targetEmail,
         }),
       });
@@ -428,9 +446,27 @@ export const LockScreen: React.FC<LockScreenProps> = ({
         )}
 
         {errorMessage && (
-          <div className="mb-4 w-full p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs flex items-center gap-2 text-left animate-in fade-in">
-            <AlertCircle className="w-4 h-4 shrink-0" />
-            <span>{errorMessage}</span>
+          <div className="mb-4 w-full p-3.5 rounded-xl bg-gradient-to-r from-rose-950/40 via-[#181119] to-rose-950/30 border border-rose-500/50 shadow-[0_0_20px_rgba(244,63,94,0.18)] text-left animate-in fade-in slide-in-from-top-1 duration-200">
+            <div className="flex items-start gap-3">
+              <div className="p-1.5 rounded-lg bg-rose-500/20 border border-rose-500/40 text-rose-400 mt-0.5 shrink-0">
+                <ShieldAlert className="w-4 h-4" />
+              </div>
+              <div className="flex-1 min-w-0">
+                <div className="flex items-center gap-2 font-mono text-[10px] uppercase tracking-wider text-rose-400 font-bold">
+                  <span>Partition Protocol Security Alert</span>
+                  <span className="px-1.5 py-0.2 rounded bg-rose-500/20 text-rose-300 text-[9px] border border-rose-500/30">
+                    GMAIL-ENCLAVE-AUTH
+                  </span>
+                </div>
+                <p className="text-xs text-rose-200 mt-1 font-mono leading-relaxed">
+                  {errorMessage}
+                </p>
+                <div className="mt-2 pt-2 border-t border-rose-500/20 flex items-center justify-between text-[10px] font-mono text-zinc-400">
+                  <span className="text-zinc-500">Allowed Domain:</span>
+                  <span className="text-cyan-300 bg-cyan-950/50 px-1.5 py-0.5 rounded border border-cyan-500/30 font-semibold">@gmail.com</span>
+                </div>
+              </div>
+            </div>
           </div>
         )}
 
@@ -451,9 +487,9 @@ export const LockScreen: React.FC<LockScreenProps> = ({
               <label className="block text-[11px] font-mono text-zinc-400 uppercase tracking-wider mb-1 flex items-center justify-between">
                 <span className="flex items-center gap-1.5">
                   <Mail className="w-3.5 h-3.5 text-cyan-400" />
-                  <span>User Email *</span>
+                  <span>User Email (@gmail.com) *</span>
                 </span>
-                <span className="text-[10px] text-zinc-500">Supabase Grid</span>
+                <span className="text-[10px] text-zinc-500">Gmail Gateway</span>
               </label>
               <input
                 type="email"
@@ -461,7 +497,7 @@ export const LockScreen: React.FC<LockScreenProps> = ({
                 autoFocus
                 value={signupEmail}
                 onChange={(e) => setSignupEmail(e.target.value)}
-                placeholder="name@email.com"
+                placeholder="name@gmail.com"
                 className="w-full px-3.5 py-2.5 bg-[#0f121a] border border-[#1e2436] rounded-xl text-white placeholder-zinc-500 text-xs focus:outline-none focus:border-cyan-500/60 font-mono transition-colors"
               />
             </div>
@@ -495,7 +531,7 @@ export const LockScreen: React.FC<LockScreenProps> = ({
             </div>
 
             <p className="text-[10px] text-zinc-400 leading-relaxed font-mono pt-1">
-              On submit, credentials insert directly to Supabase <code className="text-cyan-300">profiles</code> grid and initialize active session state.
+              On submit, credentials insert directly to Supabase <code className="text-cyan-300">profiles</code> grid. Only verified <code className="text-cyan-300">@gmail.com</code> accounts are accepted.
             </p>
 
             <button
@@ -517,7 +553,7 @@ export const LockScreen: React.FC<LockScreenProps> = ({
             <div>
               <label className="block text-[11px] font-mono text-zinc-400 uppercase tracking-wider mb-1 flex items-center gap-1.5">
                 <Mail className="w-3.5 h-3.5 text-cyan-400" />
-                <span>User Email</span>
+                <span>User Gmail Address</span>
               </label>
               <input
                 type="email"
@@ -525,7 +561,7 @@ export const LockScreen: React.FC<LockScreenProps> = ({
                 autoFocus
                 value={loginIdentifier}
                 onChange={(e) => setLoginIdentifier(e.target.value)}
-                placeholder="operator@mchat.network or name@email.com"
+                placeholder="operator@gmail.com or name@gmail.com"
                 className="w-full px-3.5 py-2.5 bg-[#0f121a] border border-[#1e2436] rounded-xl text-white placeholder-zinc-500 text-xs focus:outline-none focus:border-cyan-500/60 font-mono transition-colors"
               />
             </div>

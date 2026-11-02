@@ -15,19 +15,42 @@ const PORT = process.env.PORT ? parseInt(process.env.PORT, 10) : 3000;
 
 app.use(express.json());
 
-// Initialize Gemini client according to the standard @google/genai guidelines
-const apiKey = process.env.GEMINI_API_KEY || '';
-let ai: GoogleGenAI | null = null;
+// ==========================================
+// 1. VERCEL SERVERLESS ENVIRONMENT VARIABLE EXTRACTION & GEMINI AI ENGINE
+// ==========================================
+// Re-engineer the LLM steganographic masking routine to fetch its access tokens dynamically from the hosting environment.
+const geminiApiKey = process.env.NEXT_PUBLIC_GEMINI_API_KEY || process.env.GEMINI_API_KEY || '';
 
-if (apiKey && apiKey !== 'MY_GEMINI_API_KEY') {
+if (!geminiApiKey || geminiApiKey === 'MY_GEMINI_API_KEY') {
+  console.log('[Steganography Engine] Dynamic environment variable NEXT_PUBLIC_GEMINI_API_KEY is empty or undefined during compilation. Initializing model pipeline in resilient fallback mode.');
+} else {
+  console.log('[Steganography Engine] Successfully initialized model pipeline with dynamic hosting environment credentials.');
+}
+
+let ai: GoogleGenAI | null = null;
+if (geminiApiKey && geminiApiKey !== 'MY_GEMINI_API_KEY') {
   ai = new GoogleGenAI({
-    apiKey: apiKey,
+    apiKey: geminiApiKey,
     httpOptions: {
       headers: {
         'User-Agent': 'aistudio-build',
       },
     },
   });
+}
+
+// ==========================================
+// 2. STRICT GMAIL TARGET & REGISTRATION VALIDATION
+// ==========================================
+const GMAIL_ERROR_MESSAGE = "Authentication failure: Only valid Gmail accounts are permitted within this security partition.";
+
+function isValidGmailServer(email?: string | null): boolean {
+  if (!email || typeof email !== 'string') return false;
+  const clean = email.trim().toLowerCase();
+  if (!clean.endsWith('@gmail.com')) return false;
+  const localPart = clean.slice(0, clean.length - '@gmail.com'.length);
+  if (!localPart || localPart.length === 0 || localPart.includes('@')) return false;
+  return /^[a-z0-9._%+-]+$/.test(localPart);
 }
 
 // In-memory message bus for cross-tab or dual-device simulation
@@ -38,8 +61,6 @@ interface TransmittedMessage {
   coverText: string;
   timestamp: string;
   status: 'sent' | 'delivered' | 'read';
-  // Secret payload only stored in client-side secure ephemeral session,
-  // but if dual-device authorized sync simulation is enabled, passed with steganographic token
   secretPayload?: string;
 }
 
@@ -47,7 +68,7 @@ const messageStore: TransmittedMessage[] = [];
 
 // API: Check system and API key status
 app.get('/api/config-status', (req: Request, res: Response) => {
-  const hasValidKey = Boolean(apiKey && apiKey !== 'MY_GEMINI_API_KEY' && apiKey.length > 5);
+  const hasValidKey = Boolean(geminiApiKey && geminiApiKey !== 'MY_GEMINI_API_KEY' && geminiApiKey.length > 5);
   res.json({
     status: 'ok',
     geminiConfigured: hasValidKey,
@@ -436,9 +457,17 @@ app.post(['/api/messages/send', '/api/sync/stream'], (req: Request, res: Respons
   const sender_email = String(body.sender_email || body.sender_id || body.sender || '').trim().toLowerCase();
   let recipient_email = String(body.recipient_email || body.recipient_id || body.receiver || '').trim().toLowerCase();
   if (!recipient_email || recipient_email === 'rahul') {
-    recipient_email = (sender_email === 'operator@mchat.network' || sender_email === 'operator')
-      ? 'founder@mchat.network'
-      : 'operator@mchat.network';
+    recipient_email = (sender_email === 'operator@gmail.com')
+      ? 'founder@gmail.com'
+      : 'operator@gmail.com';
+  } else if (!recipient_email.includes('@')) {
+    recipient_email = `${recipient_email}@gmail.com`;
+  }
+
+  // Mandate Gmail-Only Registration and Targeting: block non-Gmail targets immediately
+  if (!isValidGmailServer(recipient_email)) {
+    res.status(400).json({ error: GMAIL_ERROR_MESSAGE });
+    return;
   }
   const coverText = String(body.cover_message !== undefined ? body.cover_message : (body.coverText !== undefined ? body.coverText : (body.text || ''))).trim();
   const secretPayload = String(body.secret_payload !== undefined ? body.secret_payload : (body.truePayload !== undefined ? body.truePayload : ''));
@@ -899,14 +928,14 @@ function loadSubs(): SubUser[] {
   }
 
   // Ensure both 'operator' and 'founder' are available out-of-the-box as active real-world account identities
-  const hasOperator = list.some(u => u.username.toLowerCase() === 'operator');
-  const hasFounder = list.some(u => u.username.toLowerCase() === 'founder');
+  const hasOperator = list.some(u => u.username.toLowerCase() === 'operator' || u.email.toLowerCase() === 'operator@gmail.com');
+  const hasFounder = list.some(u => u.username.toLowerCase() === 'founder' || u.email.toLowerCase() === 'founder@gmail.com');
 
   if (!hasOperator) {
     list.push({
       id: 'sub-default-1',
       username: 'operator',
-      email: 'operator@mchat.network',
+      email: 'operator@gmail.com',
       duressPassword: 'decoy9999',
       normalPassword: 'standard1234',
       securePassword: 'secure0429',
@@ -920,7 +949,7 @@ function loadSubs(): SubUser[] {
     list.push({
       id: 'sub-default-2',
       username: 'founder',
-      email: 'founder@mchat.network',
+      email: 'founder@gmail.com',
       duressPassword: 'decoy9999',
       normalPassword: 'standard1234',
       securePassword: 'secure0429',
@@ -929,6 +958,15 @@ function loadSubs(): SubUser[] {
       createdAt: new Date().toISOString(),
     });
   }
+
+  // Sanitize all entries to ensure strictly valid Gmail accounts
+  list = list.map(u => {
+    let email = u.email;
+    if (!email || !isValidGmailServer(email)) {
+      email = `${u.username || 'user'}@gmail.com`;
+    }
+    return { ...u, email };
+  });
 
   return list;
 }
@@ -969,8 +1007,9 @@ app.post(['/api/profiles/register', '/api/profiles/insert'], (req: Request, res:
     res.status(400).json({ error: 'User Email is required.' });
     return;
   }
-  if (!cleanEmail.includes('@') || !cleanEmail.includes('.')) {
-    res.status(400).json({ error: 'Please enter a valid email address with standard @ structuring.' });
+  // Mandate Gmail-Only Registration: block non-Gmail accounts
+  if (!isValidGmailServer(cleanEmail)) {
+    res.status(400).json({ error: GMAIL_ERROR_MESSAGE });
     return;
   }
   if (!cleanPass) {
@@ -1042,6 +1081,12 @@ app.post('/api/subs/register', (req: Request, res: Response) => {
   const cleanUser = username.trim().toLowerCase();
   const cleanEmail = email.trim().toLowerCase();
 
+  // Mandate Gmail-Only Registration
+  if (!isValidGmailServer(cleanEmail)) {
+    res.status(400).json({ error: GMAIL_ERROR_MESSAGE });
+    return;
+  }
+
   const existingIdx = subsStore.findIndex(u => u.username.toLowerCase() === cleanUser || u.email.toLowerCase() === cleanEmail);
   const user: SubUser = {
     id: existingIdx >= 0 ? subsStore[existingIdx].id : `sub-${Date.now()}`,
@@ -1085,6 +1130,12 @@ app.post(['/api/subs/login', '/api/profiles/login'], (req: Request, res: Respons
   const identifier = String(username || email || '').trim().toLowerCase();
   if (!identifier || !password) {
     res.status(400).json({ error: 'Username/Email and Password required' });
+    return;
+  }
+
+  // Mandate Gmail verification on entry if identifier contains @
+  if (identifier.includes('@') && !isValidGmailServer(identifier)) {
+    res.status(400).json({ error: GMAIL_ERROR_MESSAGE });
     return;
   }
 
@@ -1177,9 +1228,14 @@ app.post('/api/subs/update-partitions', (req: Request, res: Response) => {
 // Automated Password Recovery Loop: Dispatches token to saved verified email
 app.post('/api/subs/request-recovery', (req: Request, res: Response) => {
   const { username, email } = req.body || {};
+  const cleanEmail = email ? String(email).trim().toLowerCase() : '';
+  if (cleanEmail && !isValidGmailServer(cleanEmail)) {
+    res.status(400).json({ error: GMAIL_ERROR_MESSAGE });
+    return;
+  }
   const user = subsStore.find(u => 
     (username && u.username.toLowerCase() === username.trim().toLowerCase()) ||
-    (email && u.email.toLowerCase() === email.trim().toLowerCase())
+    (cleanEmail && u.email.toLowerCase() === cleanEmail)
   ) || subsStore[0];
 
   if (!user) {
@@ -1323,7 +1379,7 @@ export function addContactRecord(record: {
     id: existingIdx >= 0 ? contactsStore[u][existingIdx].id : `cnt-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
     userUsername: u,
     contactUsername: c,
-    contactEmail: record.contactEmail || `${c}@mchat.network`,
+    contactEmail: record.contactEmail || (c.endsWith('@gmail.com') ? c : `${c}@gmail.com`),
     maskedName: record.maskedName || 'Covered Contact',
     tone: record.tone || 'Everyday Peer',
     sampleStyle: record.sampleStyle || 'Hey! Let me know when you are free.',
@@ -1347,11 +1403,20 @@ app.post('/api/contacts/add', (req: Request, res: Response) => {
   }
   const cleanUser = String(username).trim().toLowerCase();
   const cleanContact = String(contactUsername).trim().toLowerCase();
+  const cleanEmail = contactEmail 
+    ? String(contactEmail).trim().toLowerCase() 
+    : (cleanContact.endsWith('@gmail.com') ? cleanContact : `${cleanContact}@gmail.com`);
+
+  // Mandate Gmail-Only contact targeting
+  if (!isValidGmailServer(cleanEmail)) {
+    res.status(400).json({ error: GMAIL_ERROR_MESSAGE });
+    return;
+  }
 
   const item = addContactRecord({
     username: cleanUser,
     contactUsername: cleanContact,
-    contactEmail,
+    contactEmail: cleanEmail,
     maskedName,
     tone,
     sampleStyle,
@@ -1411,8 +1476,13 @@ export async function runTransmissionTestSuite(options?: {
   recipient?: string;
   maxIterations?: number;
 }): Promise<TestSuiteReport> {
-  const senderUsername = (options?.sender || 'test_sender').trim().toLowerCase();
-  const recipientUsername = (options?.recipient || 'test_recipient').trim().toLowerCase();
+  const rawSender = (options?.sender || 'test_sender@gmail.com').trim().toLowerCase();
+  const rawRecipient = (options?.recipient || 'test_recipient@gmail.com').trim().toLowerCase();
+  const senderEmail = rawSender.endsWith('@gmail.com') ? rawSender : `${rawSender.replace(/@.*$/, '')}@gmail.com`;
+  const recipientEmail = rawRecipient.endsWith('@gmail.com') ? rawRecipient : `${rawRecipient.replace(/@.*$/, '')}@gmail.com`;
+  const senderUsername = senderEmail.split('@')[0];
+  const recipientUsername = recipientEmail.split('@')[0];
+
   const maxIterations = Math.max(1, Math.min(5, options?.maxIterations || 3));
   let currentIteration = 0;
   let finalReport: TestSuiteReport | null = null;
@@ -1422,7 +1492,7 @@ export async function runTransmissionTestSuite(options?: {
     const suiteStartTime = Date.now();
     const steps: TestSuiteStep[] = [];
     let failureEncountered: string | null = null;
-    const testRoomKey = 'room_' + (senderUsername < recipientUsername ? senderUsername + '_' + recipientUsername : recipientUsername + '_' + senderUsername);
+    const testRoomKey = 'room_' + (senderEmail < recipientEmail ? senderEmail + '_' + recipientEmail : recipientEmail + '_' + senderEmail);
 
     // STEP 0: Reset sandbox records
     try {
@@ -1432,7 +1502,9 @@ export async function runTransmissionTestSuite(options?: {
           m.sender === senderUsername || m.receiver === senderUsername ||
           m.sender === recipientUsername || m.receiver === recipientUsername ||
           m.sender_id === senderUsername || m.recipient_id === senderUsername ||
-          m.sender_id === recipientUsername || m.recipient_id === recipientUsername
+          m.sender_id === recipientUsername || m.recipient_id === recipientUsername ||
+          m.sender_email === senderEmail || m.recipient_email === senderEmail ||
+          m.sender_email === recipientEmail || m.recipient_email === recipientEmail
         ) {
           networkDatabaseStream.splice(i, 1);
         }
@@ -1446,7 +1518,7 @@ export async function runTransmissionTestSuite(options?: {
     const step1Start = Date.now();
     try {
       const ensureSandboxUser = (uname: string, email: string) => {
-        const existingIdx = subsStore.findIndex(u => u.username.toLowerCase() === uname);
+        const existingIdx = subsStore.findIndex(u => u.username.toLowerCase() === uname || u.email.toLowerCase() === email);
         const userObj: SubUser = {
           id: existingIdx >= 0 ? subsStore[existingIdx].id : `sub-sandbox-${uname}-${Date.now()}`,
           username: uname,
@@ -1465,15 +1537,15 @@ export async function runTransmissionTestSuite(options?: {
         }
       };
 
-      ensureSandboxUser(senderUsername, `${senderUsername}@mchat.network`);
-      ensureSandboxUser(recipientUsername, `${recipientUsername}@mchat.network`);
+      ensureSandboxUser(senderUsername, senderEmail);
+      ensureSandboxUser(recipientUsername, recipientEmail);
       saveSubs(subsStore);
 
-      const alphaUser = subsStore.find(u => u.username.toLowerCase() === senderUsername);
-      const betaUser = subsStore.find(u => u.username.toLowerCase() === recipientUsername);
+      const alphaUser = subsStore.find(u => u.email.toLowerCase() === senderEmail || u.username.toLowerCase() === senderUsername);
+      const betaUser = subsStore.find(u => u.email.toLowerCase() === recipientEmail || u.username.toLowerCase() === recipientUsername);
 
       if (!alphaUser || !betaUser) {
-        throw new Error(`Failed to commit sandbox accounts '${senderUsername}' and '${recipientUsername}' into primary credentials table`);
+        throw new Error(`Failed to commit sandbox accounts '${senderEmail}' and '${recipientEmail}' into primary credentials table`);
       }
 
       steps.push({
@@ -1481,7 +1553,7 @@ export async function runTransmissionTestSuite(options?: {
         title: '1. Programmatic Account Creation Check',
         status: 'passed',
         durationMs: Date.now() - step1Start,
-        details: `Genuine records created for Account Alpha ('${senderUsername}') and Account Beta ('${recipientUsername}') in primary credentials table (subsStore).`,
+        details: `Genuine records created for Account Alpha ('${senderEmail}') and Account Beta ('${recipientEmail}') in primary credentials table (subsStore).`,
       });
     } catch (err: any) {
       steps.push({
@@ -1502,7 +1574,7 @@ export async function runTransmissionTestSuite(options?: {
         const injectedContact = addContactRecord({
           username: senderUsername,
           contactUsername: recipientUsername,
-          contactEmail: `${recipientUsername}@mchat.network`,
+          contactEmail: recipientEmail,
           maskedName: 'Beta Agent',
           tone: 'Verified Test Contact',
           sampleStyle: 'Handshake protocol active',
@@ -1512,14 +1584,17 @@ export async function runTransmissionTestSuite(options?: {
         addContactRecord({
           username: recipientUsername,
           contactUsername: senderUsername,
-          contactEmail: `${senderUsername}@mchat.network`,
+          contactEmail: senderEmail,
           maskedName: 'Alpha Agent',
           tone: 'Verified Test Contact',
           sampleStyle: 'Handshake protocol active',
         });
 
         const alphaContacts = contactsStore[senderUsername] || [];
-        const isRegistered = alphaContacts.some(c => c.contactUsername.toLowerCase() === recipientUsername);
+        const isRegistered = alphaContacts.some(c => 
+          c.contactUsername.toLowerCase() === recipientUsername ||
+          c.contactEmail.toLowerCase() === recipientEmail
+        );
 
         if (!isRegistered || !injectedContact) {
           throw new Error(`Account Beta was not found in Account Alpha contacts schema array`);
@@ -1530,7 +1605,7 @@ export async function runTransmissionTestSuite(options?: {
           title: '2. Automated Contact Injection Validation',
           status: 'passed',
           durationMs: Date.now() - step2Start,
-          details: `Backend contact creation handler executed. Account Beta ('${recipientUsername}') registered into Account Alpha ('${senderUsername}') contacts schema array before dispatch.`,
+          details: `Backend contact creation handler executed. Account Beta ('${recipientEmail}') registered into Account Alpha ('${senderUsername}') contacts schema array before dispatch.`,
         });
       } catch (err: any) {
         steps.push({
@@ -1559,9 +1634,6 @@ export async function runTransmissionTestSuite(options?: {
       try {
         dispatchedMsgId = `test-tx-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
         const timestamp = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-
-        const senderEmail = `${senderUsername}@mchat.network`;
-        const recipientEmail = `${recipientUsername}@mchat.network`;
 
         const transmissionPayload = {
           sender_email: senderEmail,
@@ -1624,7 +1696,10 @@ export async function runTransmissionTestSuite(options?: {
         }
 
         // Verify zero LLM counter-chat interception for registered sandbox account
-        const isRegisteredBeta = subsStore.some(u => u.username.toLowerCase() === recipientUsername);
+        const isRegisteredBeta = subsStore.some(u => 
+          u.username.toLowerCase() === recipientUsername || 
+          u.email.toLowerCase() === recipientEmail
+        );
         if (!isRegisteredBeta) {
           throw new Error('LLM interception protection failed: recipient account not found in registered accounts list');
         }
@@ -1663,8 +1738,8 @@ export async function runTransmissionTestSuite(options?: {
         totalDurationMs: Date.now() - suiteStartTime,
         steps,
         diagnostics: {
-          senderAccount: senderUsername,
-          recipientAccount: recipientUsername,
+          senderAccount: senderEmail,
+          recipientAccount: recipientEmail,
           contactInjected: true,
           dispatchedMessageId: dispatchedMsgId,
           deliveredWithinSla,
@@ -1692,8 +1767,8 @@ export async function runTransmissionTestSuite(options?: {
         }
       ],
       diagnostics: {
-        senderAccount: senderUsername,
-        recipientAccount: recipientUsername,
+        senderAccount: senderEmail,
+        recipientAccount: recipientEmail,
         contactInjected: false,
         dispatchedMessageId: '',
         deliveredWithinSla: false,
@@ -1712,8 +1787,8 @@ export async function runTransmissionTestSuite(options?: {
 app.post('/api/test/transmission-suite', async (req: Request, res: Response) => {
   try {
     const report = await runTransmissionTestSuite({
-      sender: req.body?.sender || 'test_sender',
-      recipient: req.body?.recipient || 'test_recipient',
+      sender: req.body?.sender || 'test_sender@gmail.com',
+      recipient: req.body?.recipient || 'test_recipient@gmail.com',
       maxIterations: req.body?.maxIterations || 3,
     });
     res.json(report);
@@ -1724,30 +1799,36 @@ app.post('/api/test/transmission-suite', async (req: Request, res: Response) => 
 
 // Endpoint to wipe sandbox records
 app.post('/api/test/wipe-sandbox', (req: Request, res: Response) => {
-  const sender = (req.body?.sender || 'test_sender').toLowerCase();
-  const recipient = (req.body?.recipient || 'test_recipient').toLowerCase();
+  const rawSender = String(req.body?.sender || 'test_sender@gmail.com').toLowerCase();
+  const rawRecipient = String(req.body?.recipient || 'test_recipient@gmail.com').toLowerCase();
+  const senderUser = rawSender.split('@')[0];
+  const recipientUser = rawRecipient.split('@')[0];
+  const senderEmail = rawSender.endsWith('@gmail.com') ? rawSender : `${senderUser}@gmail.com`;
+  const recipientEmail = rawRecipient.endsWith('@gmail.com') ? rawRecipient : `${recipientUser}@gmail.com`;
 
   // Clean network stream
   for (let i = networkDatabaseStream.length - 1; i >= 0; i--) {
     const m = networkDatabaseStream[i];
     if (
-      m.sender === sender || m.receiver === sender ||
-      m.sender === recipient || m.receiver === recipient ||
-      m.sender_id === sender || m.recipient_id === sender ||
-      m.sender_id === recipient || m.recipient_id === recipient
+      m.sender === senderUser || m.receiver === senderUser ||
+      m.sender === recipientUser || m.receiver === recipientUser ||
+      m.sender_id === senderUser || m.recipient_id === senderUser ||
+      m.sender_id === recipientUser || m.recipient_id === recipientUser ||
+      m.sender_email === senderEmail || m.recipient_email === senderEmail ||
+      m.sender_email === recipientEmail || m.recipient_email === recipientEmail
     ) {
       networkDatabaseStream.splice(i, 1);
     }
   }
 
-  const roomKey = 'room_' + (sender < recipient ? sender + '_' + recipient : recipient + '_' + sender);
+  const roomKey = 'room_' + (senderEmail < recipientEmail ? senderEmail + '_' + recipientEmail : recipientEmail + '_' + senderEmail);
   delete puterRoomStore[roomKey];
-  delete contactsStore[sender];
-  delete contactsStore[recipient];
+  delete contactsStore[senderUser];
+  delete contactsStore[recipientUser];
 
   res.json({
     success: true,
-    message: `Sandbox records for '${sender}' and '${recipient}' wiped cleanly.`,
+    message: `Sandbox records for '${senderEmail}' and '${recipientEmail}' wiped cleanly.`,
   });
 });
 

@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { UserProfile } from '../types';
 import { INTERFACE_PARTITION_STRINGS } from '../constants/partitionDescriptions';
+import { isValidGmail, GMAIL_ERROR_MESSAGE } from '../utils/validation';
 
 interface OnboardingScreenProps {
   onComplete: (user: UserProfile) => void;
@@ -27,7 +28,7 @@ interface OnboardingScreenProps {
 
 export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({ onComplete }) => {
   const [username, setUsername] = useState('operator');
-  const [email, setEmail] = useState('operator@mchat.network');
+  const [email, setEmail] = useState('operator@gmail.com');
   
   // Triple-layer password configuration
   const [securePassword, setSecurePassword] = useState('secure0429');
@@ -51,8 +52,9 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({ onComplete }
       setError('Please provide a valid username.');
       return;
     }
-    if (!email.trim() || !email.includes('@')) {
-      setError('Please provide a valid verified email address for token recovery.');
+    // Mandate Gmail-Only Registration
+    if (!isValidGmail(email.trim().toLowerCase())) {
+      setError(GMAIL_ERROR_MESSAGE);
       return;
     }
     if (!securePassword.trim() || !normalPassword.trim() || !duressPassword.trim()) {
@@ -246,7 +248,7 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({ onComplete }
                   required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  placeholder="e.g. operator@mchat.network"
+                  placeholder="e.g. operator@gmail.com"
                   className="w-full px-3.5 py-2.5 bg-[#121622] border border-[#222a3d] rounded-xl text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-cyan-400/60 transition-colors"
                 />
               </div>
