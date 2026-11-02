@@ -14,8 +14,6 @@ import {
   INITIAL_SECRET_MESSAGES 
 } from './data/mockData';
 import { LockScreen } from './components/LockScreen';
-import { DecoyChatView } from './components/DecoyChatView';
-import { StandardMessagingView } from './components/StandardMessagingView';
 import { Dashboard } from './components/Dashboard';
 import { ChatRoom } from './components/ChatRoom';
 import { PersonaConfigModal } from './components/PersonaConfigModal';
@@ -27,20 +25,16 @@ import { isValidGmail } from './utils/validation';
 
 const DEFAULT_USER_PROFILE: UserProfile = {
   id: 'sub-operator',
+  displayName: 'Operator Alpha',
   username: 'operator',
   email: 'operator@gmail.com',
-  securePassword: 'secure0429',
-  normalPassword: 'standard1234',
-  duressPassword: 'decoy9999',
-  includeDecoyPartition: true,
-  includeStandardPartition: true,
-  hasCompletedOnboarding: true,
+  password: 'secure0429',
   createdAt: new Date().toISOString(),
 };
 
 export default function App() {
   // -------------------------------------------------------------
-  // 1. TRIPLE-LAYER AUTHENTICATION GATEWAY STATE
+  // 1. STREAMLINED AUTHENTICATION STATE (Single Workflow: Locked -> Secure)
   // -------------------------------------------------------------
   const [authProfile, setAuthProfile] = useState<AuthRoutingProfile>('locked');
   const [userProfile, setUserProfile] = useState<UserProfile>(() => {
@@ -49,7 +43,10 @@ export default function App() {
       if (stored) {
         const parsed = JSON.parse(stored);
         if (parsed && typeof parsed.email === 'string' && isValidGmail(parsed.email)) {
-          return parsed;
+          return {
+            ...parsed,
+            displayName: parsed.displayName || parsed.display_name || parsed.username || 'Operator',
+          };
         }
       }
     } catch {}
@@ -57,7 +54,7 @@ export default function App() {
   });
 
   // -------------------------------------------------------------
-  // 2. CHAT CHAMBER & THREADS DATA (Initially Empty)
+  // 2. ENCRYPTED CHAT CHAMBER & THREADS DATA
   // -------------------------------------------------------------
   const [threads, setThreads] = useState<ChatThread[]>(INITIAL_CHAT_THREADS);
   const [selectedChatId, setSelectedChatId] = useState<string | null>(null);
@@ -72,66 +69,52 @@ export default function App() {
     enclaveMemoryManager.getLastPurgeInfo()
   );
 
-  // Blocked users
-  const [blockedUsers, setBlockedUsers] = useState<string[]>(() => {
-    try {
-      return JSON.parse(localStorage.getItem('mchat_blocked_users') || '[]');
-    } catch {
-      return [];
-    }
-  });
-
   // Modals
   const [isPersonaModalOpen, setIsPersonaModalOpen] = useState(false);
   const [isNetworkModalOpen, setIsNetworkModalOpen] = useState(false);
   const [isApiKeyModalOpen, setIsApiKeyModalOpen] = useState(false);
 
   // -------------------------------------------------------------
-  // 3. UNIVERSAL SUPABASE REAL-TIME BROADCAST LISTENER
-  // Global channel listener on 'messages' table to catch incoming INSERT
-  // events for unknown users & new contacts in real time without refresh
+  // 3. UNIVERSAL SUPABASE REALTIME SUBSCRIPTION FILTER LISTENER
+  // Deploy active global Supabase Realtime subscription filter on the channel
+  // listener to catch INSERT actions instantly where the row's recipient_email matches
+  // the active user session email, rendering new chat bubbles cross-device instantly.
   // -------------------------------------------------------------
   useEffect(() => {
-    const currentEmail = (userProfile?.email && isValidGmail(userProfile.email) ? userProfile.email : 'operator@gmail.com').trim().toLowerCase();
-    const sanitizedEmail = currentEmail.replace(/[^a-zA-Z0-9]/g, '_');
+    const currentUserEmail = (userProfile?.email && isValidGmail(userProfile.email) 
+      ? userProfile.email 
+      : 'operator@gmail.com'
+    ).trim().toLowerCase();
 
-    // Universal Recipient-Targeted Real-Time Subscription
-    // Dynamically listens across the 'messages' table for any incoming INSERT events where
-    // recipient_email matches the active session email.
+    const sanitizedEmail = currentUserEmail.replace(/[^a-zA-Z0-9]/g, '_');
+
     const handleIncomingMessageRow = (newRow: SupabaseMessagePayload) => {
       if (!newRow) return;
 
       const senderEmail = String(newRow.sender_email || newRow.sender_name || newRow.sender || '').trim().toLowerCase();
       const recipientEmail = String(newRow.recipient_email || newRow.recipient_id || newRow.receiver || '').trim().toLowerCase();
-      const senderName = String(newRow.sender_name || newRow.sender || senderEmail || 'Anonymous');
+      const senderName = String(newRow.sender_name || newRow.sender || senderEmail || 'Peer');
 
-      // Mandate Gmail-Only Registration and Targeting:
-      // Verify incoming message targets and senders are valid Gmail addresses
+      // Mandate Gmail-Only: Verify incoming and sender emails end in @gmail.com
       if (!isValidGmail(recipientEmail) || !isValidGmail(senderEmail)) {
         return;
       }
 
-      // Check if sender is blocked
-      if (blockedUsers.some(b => b.toLowerCase() === senderEmail || b.toLowerCase() === senderName.toLowerCase())) {
-        return;
-      }
+      const isIncomingForMe = recipientEmail === currentUserEmail;
+      const isOutboundFromMe = senderEmail === currentUserEmail;
 
-      const isIncomingForMe = recipientEmail === currentEmail;
-      const isOutboundFromMe = senderEmail === currentEmail;
-
-      // Process messages directed to or sent by this account
       if (isIncomingForMe || isOutboundFromMe) {
         const partnerEmail = isIncomingForMe ? senderEmail : recipientEmail;
         const partnerDisplayName = isIncomingForMe
-          ? (senderName && !senderName.includes('@') ? senderName : (partnerEmail.includes('@') ? partnerEmail.split('@')[0] : partnerEmail))
-          : (partnerEmail.includes('@') ? partnerEmail.split('@')[0] : partnerEmail);
+          ? (senderName && !senderName.includes('@') ? senderName : partnerEmail.split('@')[0])
+          : partnerEmail.split('@')[0];
 
         const coverText = newRow.cover_message !== undefined ? newRow.cover_message : (newRow.coverText || newRow.text || '');
         const secretPayload = newRow.secret_payload !== undefined ? newRow.secret_payload : (newRow.truePayload || '');
         const timestamp = newRow.timestamp || new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
         const messageId = newRow.id || `msg-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`;
 
-        // 1. Dynamic Channel Instantiation: Ensure thread exists or auto-instantiate for new contacts / unknown users
+        // Dynamic Channel Instantiation: Ensure thread exists or auto-instantiate for new contacts
         setThreads((prevThreads) => {
           const existingIdx = prevThreads.findIndex(t => 
             (t.recipient_email && t.recipient_email.toLowerCase() === partnerEmail) ||
@@ -149,16 +132,16 @@ export default function App() {
             };
             return updated;
           } else {
-            // Auto-create thread for newly messaging user on receiver's device
+            // Auto-create thread container dynamically on the screen
             const newThread: ChatThread = {
               id: `chat-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
-              contactName: partnerDisplayName || 'Contact',
-              masked_name: partnerDisplayName || 'Contact',
+              contactName: partnerDisplayName || 'Partner',
+              masked_name: partnerDisplayName || 'Partner',
               recipient_email: partnerEmail,
               recipientIdentifier: partnerEmail,
-              sender_email: currentEmail,
-              senderIdentifier: currentEmail,
-              roleOrBio: 'Direct Contact · Real-Time Network',
+              sender_email: currentUserEmail,
+              senderIdentifier: currentUserEmail,
+              roleOrBio: 'Encrypted Real-Time Partner',
               avatarSeed: partnerEmail,
               lastMessage: coverText,
               lastTimestamp: timestamp,
@@ -175,7 +158,7 @@ export default function App() {
           }
         });
 
-        // 2. Append message to secretMessages stream
+        // Append message to secretMessages stream for instant bubble render
         setSecretMessages((prevMsgs) => {
           if (prevMsgs.some(m => m.id === messageId)) {
             return prevMsgs;
@@ -204,18 +187,29 @@ export default function App() {
       }
     };
 
+    // Active global Supabase Realtime subscription filter on the channel listener to catch INSERT actions instantly
     const channel = supabase
-      .channel(`inbox_${sanitizedEmail}`)
+      .channel(`realtime_${sanitizedEmail}`)
       .on(
         'postgres_changes',
-        { event: 'INSERT', schema: 'public', table: 'messages', filter: `recipient_email=eq.${currentEmail}` },
+        { 
+          event: 'INSERT', 
+          schema: 'public', 
+          table: 'messages', 
+          filter: `recipient_email=eq.${currentUserEmail}` 
+        },
         (payload) => {
           handleIncomingMessageRow(payload?.new as SupabaseMessagePayload);
         }
       )
       .on(
         'postgres_changes',
-        { event: 'INSERT', schema: 'public', table: 'messages', filter: `sender_email=eq.${currentEmail}` },
+        { 
+          event: 'INSERT', 
+          schema: 'public', 
+          table: 'messages', 
+          filter: `sender_email=eq.${currentUserEmail}` 
+        },
         (payload) => {
           handleIncomingMessageRow(payload?.new as SupabaseMessagePayload);
         }
@@ -225,13 +219,13 @@ export default function App() {
     return () => {
       channel.unsubscribe();
     };
-  }, [userProfile, blockedUsers, threads]);
+  }, [userProfile, threads]);
 
   // -------------------------------------------------------------
-  // 4. AUTHENTICATION & PARTITION ROUTING HANDLERS
+  // 4. AUTHENTICATION HANDLERS
   // -------------------------------------------------------------
-  const handleAuthenticate = (partition: Exclude<AuthRoutingProfile, 'locked' | 'onboarding'>) => {
-    setAuthProfile(partition);
+  const handleAuthenticate = () => {
+    setAuthProfile('secure');
   };
 
   const handleUpdateUserProfile = (updatedUser: UserProfile) => {
@@ -242,7 +236,7 @@ export default function App() {
   };
 
   const handleLockApp = useCallback(() => {
-    // Execute volatile memory scrub of secure enclave payloads
+    // Purge volatile RAM of sensitive payloads
     const purgeResult = enclaveMemoryManager.purgeEnclaveRam(secretMessages);
     setLastPurgeInfo({
       timestamp: Date.now(),
@@ -253,25 +247,8 @@ export default function App() {
     setAuthProfile('locked');
   }, [secretMessages]);
 
-  const handleUpdatePartitions = (includeDecoy: boolean, includeStandard: boolean) => {
-    const updated = {
-      ...userProfile,
-      includeDecoyPartition: includeDecoy,
-      includeStandardPartition: includeStandard,
-    };
-    handleUpdateUserProfile(updated);
-  };
-
-  const handleUnblockUser = (userToUnblock: string) => {
-    setBlockedUsers((prev) => {
-      const next = prev.filter(u => u.toLowerCase() !== userToUnblock.toLowerCase());
-      localStorage.setItem('mchat_blocked_users', JSON.stringify(next));
-      return next;
-    });
-  };
-
   // -------------------------------------------------------------
-  // 5. SECURE ENCLAVE THREAD & MESSAGE DISPATCH HANDLERS
+  // 5. DIRECT CONVERSATION INITIALIZATION BY VALIDATED GMAIL
   // -------------------------------------------------------------
   const handleAddContact = (contact: {
     recipientIdentifier: string;
@@ -279,19 +256,18 @@ export default function App() {
     behavioralInstructions: string;
     sampleStyle: string;
   }) => {
-    const cleanId = contact.recipientIdentifier.trim().toLowerCase();
-    // Mandate Gmail-Only Registration & Targeting
-    if (!isValidGmail(cleanId)) {
-      console.warn('Blocked adding non-gmail contact:', cleanId);
+    const cleanEmail = contact.recipientIdentifier.trim().toLowerCase();
+    if (!isValidGmail(cleanEmail)) {
+      console.warn('Blocked adding non-gmail contact:', cleanEmail);
       return;
     }
 
-    const cleanName = contact.name.trim() || cleanId.split('@')[0];
+    const cleanName = contact.name.trim() || cleanEmail.split('@')[0];
 
     // Check if thread already exists
     const existing = threads.find(t => 
-      (t.recipient_email && t.recipient_email.toLowerCase() === cleanId) ||
-      (t.recipientIdentifier && t.recipientIdentifier.toLowerCase() === cleanId)
+      (t.recipient_email && t.recipient_email.toLowerCase() === cleanEmail) ||
+      (t.recipientIdentifier && t.recipientIdentifier.toLowerCase() === cleanEmail)
     );
 
     if (existing) {
@@ -299,18 +275,18 @@ export default function App() {
       return;
     }
 
-    const currentSender = userProfile?.email || 'operator@gmail.com';
+    const currentUserEmail = userProfile?.email || 'operator@gmail.com';
 
     const newThread: ChatThread = {
       id: `chat-${Date.now()}`,
       contactName: cleanName,
       masked_name: cleanName,
-      recipient_email: cleanId,
-      recipientIdentifier: cleanId,
-      sender_email: currentSender,
-      senderIdentifier: currentSender,
-      roleOrBio: contact.behavioralInstructions || 'Direct Contact · Enclave Sync',
-      avatarSeed: cleanId,
+      recipient_email: cleanEmail,
+      recipientIdentifier: cleanEmail,
+      sender_email: currentUserEmail,
+      senderIdentifier: currentUserEmail,
+      roleOrBio: contact.behavioralInstructions || 'Encrypted Real-Time Partner',
+      avatarSeed: cleanEmail,
       lastMessage: 'Secure channel initialized',
       lastTimestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       unreadCount: 0,
@@ -332,13 +308,13 @@ export default function App() {
   const handleSendSecretMessage = (newMsg: SecretMessage) => {
     setSecretMessages(prev => [...prev, newMsg]);
 
-    // Update active thread lastMessage summary
+    // Update active thread lastMessage snippet
     if (selectedChatId) {
       setThreads(prev => prev.map(t => {
         if (t.id === selectedChatId) {
           return {
             ...t,
-            lastMessage: newMsg.coverText,
+            lastMessage: newMsg.cover_message || newMsg.coverText,
             lastTimestamp: newMsg.timestamp,
           };
         }
@@ -347,54 +323,16 @@ export default function App() {
     }
   };
 
-  const handleSendDecoyMessage = (text: string) => {
-    if (!selectedChatId) return;
-    const now = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    setThreads(prev => prev.map(t => {
-      if (t.id === selectedChatId) {
-        return {
-          ...t,
-          lastMessage: text,
-          lastTimestamp: now,
-          decoyMessages: [
-            ...t.decoyMessages,
-            {
-              id: `dec-${Date.now()}`,
-              sender: 'user',
-              text,
-              timestamp: now,
-              status: 'sent',
-            },
-          ],
-        };
-      }
-      return t;
-    }));
-  };
-
-  const handleToggleReaction = (messageId: string, emoji: string) => {
-    setSecretMessages(prev => prev.map(m => {
-      if (m.id === messageId) {
-        const reactions = m.reactions || [];
-        const nextReactions = reactions.includes(emoji)
-          ? reactions.filter(r => r !== emoji)
-          : [...reactions, emoji];
-        return { ...m, reactions: nextReactions };
-      }
-      return m;
-    }));
-  };
-
   const activeThread = threads.find(t => t.id === selectedChatId) || null;
   const activeThreadMessages = activeThread 
     ? secretMessages.filter(m => m.chatId === activeThread.id || m.recipient_email === activeThread.recipient_email)
     : [];
 
   // -------------------------------------------------------------
-  // 6. RENDER VIEWPORT BY ACTIVE PARTITION
+  // 6. RENDER VIEWPORT: SINGLE HIGH-SECURITY WORKFLOW
   // -------------------------------------------------------------
 
-  // Gate 1: Mandatory Pre-App Login Gate (Triple-Password Branching Gateway)
+  // View 1: Initial Lockscreen / Gateway Overlay
   if (authProfile === 'locked') {
     return (
       <LockScreen
@@ -406,26 +344,7 @@ export default function App() {
     );
   }
 
-  // Partition 1: Duress Password -> Decoy Chat Partition
-  if (authProfile === 'decoy') {
-    return (
-      <DecoyChatView
-        onLockApp={handleLockApp}
-      />
-    );
-  }
-
-  // Partition 2: Normal Password -> Standard Chat Partition
-  if (authProfile === 'standard') {
-    return (
-      <StandardMessagingView
-        onLockApp={handleLockApp}
-        currentUser={userProfile?.username || 'operator'}
-      />
-    );
-  }
-
-  // Partition 3: True Secure Password -> Secure Chat Enclave
+  // View 2: Streamlined Direct Secure Chat Window
   return (
     <div className="h-screen w-screen bg-[#07090e] text-slate-100 flex flex-col overflow-hidden font-sans select-none">
       {activeThread ? (
@@ -436,8 +355,6 @@ export default function App() {
           secretMessages={activeThreadMessages}
           onBackToDashboard={() => setSelectedChatId(null)}
           onSendSecretMessage={handleSendSecretMessage}
-          onSendDecoyMessage={handleSendDecoyMessage}
-          onToggleReaction={handleToggleReaction}
           onOpenPersonaConfig={() => setIsPersonaModalOpen(true)}
           onOpenNetworkInspector={() => setIsNetworkModalOpen(true)}
           onOpenApiKeyGuide={() => setIsApiKeyModalOpen(true)}
@@ -455,13 +372,10 @@ export default function App() {
           persona={persona}
           geminiConfigured={true}
           userProfile={userProfile}
-          onUpdatePartitions={handleUpdatePartitions}
-          blockedUsers={blockedUsers}
-          onUnblockUser={handleUnblockUser}
         />
       )}
 
-      {/* Global Enclave Modals */}
+      {/* Global Modals */}
       <PersonaConfigModal
         isOpen={isPersonaModalOpen}
         onClose={() => setIsPersonaModalOpen(false)}

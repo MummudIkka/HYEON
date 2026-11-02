@@ -4,34 +4,23 @@ import {
   Send, 
   Lock, 
   Unlock, 
-  KeyRound, 
   Info, 
   Loader2,
   X,
   User,
-  MapPin,
-  Heart,
-  FileText,
-  Mic,
-  MicOff,
-  Share2,
-  QrCode,
   Copy,
   Check,
-  Radio,
-  Square,
-  Timer,
-  Terminal,
   Sparkles,
+  Eye,
   EyeOff,
-  Cloud,
-  Fingerprint
+  Shield,
+  ShieldCheck,
+  Mail,
+  Fingerprint,
+  Radio
 } from 'lucide-react';
 import { ChatThread, PersonaConfig, ProtocolSettings, SecretMessage } from '../types';
-import { MessageBubble } from './MessageBubble';
-import { generateSteganoCover, processAudioStegano } from '../services/geminiService';
-import { ShareQrModal } from './ShareQrModal';
-import { DEFAULT_GESTURE_PROTOCOL } from '../services/puterService';
+import { generateSteganoCover } from '../services/geminiService';
 import { supabase, MessageRowPayload } from '../services/supabaseClient';
 import { isValidGmail, GMAIL_ERROR_MESSAGE } from '../utils/validation';
 
@@ -42,7 +31,7 @@ interface ChatRoomProps {
   secretMessages: SecretMessage[];
   onBackToDashboard: () => void;
   onSendSecretMessage: (newMsg: SecretMessage) => void;
-  onSendDecoyMessage: (text: string) => void;
+  onSendDecoyMessage?: (text: string) => void;
   onToggleReaction?: (messageId: string, emoji: string) => void;
   onOpenPersonaConfig: () => void;
   onOpenNetworkInspector: () => void;
@@ -56,1006 +45,394 @@ export const ChatRoom: React.FC<ChatRoomProps> = ({
   secretMessages,
   onBackToDashboard,
   onSendSecretMessage,
-  onSendDecoyMessage,
   onToggleReaction,
   onOpenPersonaConfig,
   onOpenNetworkInspector,
   onOpenApiKeyGuide,
 }) => {
-  // Secondary Key State (Unlocks the Real Messaging Board - default unlocked in Secure Enclave)
-  const [isUnlocked, setIsUnlocked] = useState(true);
-  const [secondaryKeyInput, setSecondaryKeyInput] = useState('');
-  const [keyError, setKeyError] = useState(false);
-  const [showKeyBar, setShowKeyBar] = useState(false);
-
-  // Dynamic Event Listener Engine: Custom Gesture & Trigger State
-  const [isTriggerBypassed, setIsTriggerBypassed] = useState(false);
-  const [triggerBypassSecondsLeft, setTriggerBypassSecondsLeft] = useState<number>(settings.ttlSeconds || 7);
-  const [triggerBypassSource, setTriggerBypassSource] = useState<'codeword' | 'multi-emoji' | 'interaction' | null>(null);
-  const [emojiTapHistory, setEmojiTapHistory] = useState<string[]>([]);
-  const triggerTtlTimerRef = useRef<NodeJS.Timeout | null>(null);
-
-  // Deliberate Profile Details State (User explicitly asks to view details)
-  const [showProfileModal, setShowProfileModal] = useState(false);
-
-  // Share Menu Popover & QR Code Modal States
-  const [showShareMenu, setShowShareMenu] = useState(false);
-  const [isQrModalOpen, setIsQrModalOpen] = useState(false);
-  const [linkCopied, setLinkCopied] = useState(false);
+  // Global View Reveal State (Peek true encrypted payloads vs Mundane cover text)
+  const [revealAllSecrets, setRevealAllSecrets] = useState(false);
+  const [revealedMessageIds, setRevealedMessageIds] = useState<Set<string>>(new Set());
 
   // Message Composer State
   const [secretInputText, setSecretInputText] = useState('');
-  const [decoyInputText, setDecoyInputText] = useState('');
   const [isGeneratingCover, setIsGeneratingCover] = useState(false);
 
-  // Real-Time Encryption Toggle: When ON, intercept inputs with LLM steganography; when OFF, route plaintext unmasked
+  // Mechanical "Hide Message" Typography Canvas Switch:
+  // When switched ON, dynamically matches the input font typography color to the dark canvas background box color exactly (#131824),
+  // rendering typed characters completely invisible to onlookers during entry without disabling the background LLM camouflage loop.
   const [hideMessage, setHideMessage] = useState(true);
 
-  // MediaRecorder Audio Pipeline State
-  const [isRecordingAudio, setIsRecordingAudio] = useState(false);
-  const [recordingDuration, setRecordingDuration] = useState(0);
-  const [isProcessingAudio, setIsProcessingAudio] = useState(false);
-  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
-  const audioChunksRef = useRef<Blob[]>([]);
-  const recordingTimerRef = useRef<NodeJS.Timeout | null>(null);
-  const audioStartTimeRef = useRef<number>(0);
-
+  // Auto-scroll ref
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
-  // Secure Username Masking Filter:
-  // Enforces a strict masking filter: Look up the user-defined 'masked_name' parameter currently assigned
-  // to that contact profile block inside the active chat configuration.
-  // Stop directly rendering the recipient's raw account username or email string on screen.
-  // If a masked persona is established, render that fake name exclusively on the chat portal title bar.
-  // If none is found, default the view string to an anonymous placeholder layout to prevent real-world identity exposure.
-  const getMaskedTitle = (): string => {
-    const rawRecipient = (thread.recipientIdentifier || '').trim().toLowerCase();
-
-    const isExposedRawIdentity = (str?: string): boolean => {
-      if (!str) return true;
-      const clean = str.trim().toLowerCase();
-      if (!clean) return true;
-      if (clean.includes('@')) return true; // raw email exposure
-      if (rawRecipient && clean === rawRecipient) return true; // raw recipient username exposure
-      if (clean === 'founder' || clean === 'operator') return true; // default accounts exposure
-      if (clean.startsWith('sec-') || clean.startsWith('std-') || clean.startsWith('req-')) return true;
-      return false;
-    };
-
-    // 1. Look up user-defined 'masked_name' parameter in active chat configuration
-    if (thread.masked_name && !isExposedRawIdentity(thread.masked_name)) {
-      return thread.masked_name.trim();
-    }
-
-    // 2. Check established masked persona displayName
-    if (thread.persona?.displayName && !isExposedRawIdentity(thread.persona.displayName)) {
-      return thread.persona.displayName.trim();
-    }
-    if (persona?.displayName && !isExposedRawIdentity(persona.displayName)) {
-      return persona.displayName.trim();
-    }
-
-    // 3. Check contactName if not exposed raw account string
-    if (thread.contactName && !isExposedRawIdentity(thread.contactName)) {
-      return thread.contactName.trim();
-    }
-
-    // 4. Default to anonymous placeholder layout
-    return 'Anonymous Contact';
-  };
-
-  const maskedPortalTitle = getMaskedTitle();
-  const avatarInitial = maskedPortalTitle.charAt(0).toUpperCase();
-
-  // Auto scroll
+  // Auto scroll to latest message
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [thread.decoyMessages, secretMessages, isUnlocked, isTriggerBypassed]);
+  }, [secretMessages, revealAllSecrets, revealedMessageIds]);
 
-  // Clean up recording & TTL timers on unmount
-  useEffect(() => {
-    return () => {
-      if (recordingTimerRef.current) clearInterval(recordingTimerRef.current);
-      if (triggerTtlTimerRef.current) clearInterval(triggerTtlTimerRef.current);
-      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
-        mediaRecorderRef.current.stop();
+  // Partner display name & verified Gmail address
+  const partnerEmail = (thread.recipient_email || thread.recipientIdentifier || 'contact@gmail.com').trim().toLowerCase();
+  const partnerDisplayName = thread.contactName || partnerEmail.split('@')[0] || 'Partner';
+  const partnerInitial = partnerDisplayName.charAt(0).toUpperCase();
+
+  // Toggle single message payload peek
+  const toggleMessageReveal = (id: string) => {
+    setRevealedMessageIds(prev => {
+      const next = new Set(prev);
+      if (next.has(id)) {
+        next.delete(id);
+      } else {
+        next.add(id);
       }
-    };
-  }, []);
-
-  // Activate Temporary Trigger Bypass with Strict Ephemeral 5-to-10s TTL Countdown
-  const activateTemporaryBypass = (source: 'codeword' | 'multi-emoji' | 'interaction') => {
-    if (triggerTtlTimerRef.current) clearInterval(triggerTtlTimerRef.current);
-
-    setIsTriggerBypassed(true);
-    setTriggerBypassSource(source);
-    const ttl = Math.min(10, Math.max(5, settings.ttlSeconds || 7));
-    setTriggerBypassSecondsLeft(ttl);
-
-    const intervalMs = 100;
-    let elapsedMs = 0;
-    triggerTtlTimerRef.current = setInterval(() => {
-      elapsedMs += intervalMs;
-      const left = Math.max(0, +(ttl - elapsedMs / 1000).toFixed(1));
-      setTriggerBypassSecondsLeft(left);
-
-      if (left <= 0) {
-        if (triggerTtlTimerRef.current) clearInterval(triggerTtlTimerRef.current);
-        setIsTriggerBypassed(false);
-        setTriggerBypassSource(null);
-      }
-    }, intervalMs);
+      return next;
+    });
   };
 
-  // Immediate Panic Re-Mask for the Trigger Bypass
-  const handlePanicSnapBypass = () => {
-    if (triggerTtlTimerRef.current) clearInterval(triggerTtlTimerRef.current);
-    setIsTriggerBypassed(false);
-    setTriggerBypassSource(null);
-    setTriggerBypassSecondsLeft(0);
-  };
-
-  // Dynamic Event Listener: Steganographic Code Word real-time detection in composer
-  useEffect(() => {
-    const protocol = settings.gesture_trigger_protocol;
-    if (!protocol || protocol.mode !== 'stegano-codeword' || !protocol.codeWord) return;
-
-    const word = protocol.codeWord.toLowerCase().trim();
-    if (!word) return;
-
-    const secretMatch = secretInputText.toLowerCase().trim().includes(word);
-    const decoyMatch = decoyInputText.toLowerCase().trim().includes(word);
-
-    if (secretMatch || decoyMatch) {
-      activateTemporaryBypass('codeword');
-    }
-  }, [secretInputText, decoyInputText, settings.gesture_trigger_protocol]);
-
-  // Dynamic Event Listener: Multi-Emoji reaction sequential listener
-  const handleEmojiTap = (emoji: string, messageId?: string) => {
-    if (messageId && onToggleReaction) {
-      onToggleReaction(messageId, emoji);
-    }
-
-    const protocol = settings.gesture_trigger_protocol;
-    if (protocol?.mode === 'multi-emoji' && protocol.emojiSequence && protocol.emojiSequence.length > 0) {
-      const next = [...emojiTapHistory, emoji].slice(-protocol.emojiSequence.length);
-      setEmojiTapHistory(next);
-
-      const isMatch = protocol.emojiSequence.every((expectedEmoji, idx) => expectedEmoji === next[idx]);
-      if (isMatch) {
-        activateTemporaryBypass('multi-emoji');
-        setEmojiTapHistory([]);
-      }
-    }
-  };
-
-  // Handle Secondary Password Submission
-  const handleUnlockSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (secondaryKeyInput.trim() === settings.secondaryPasswordHash || secondaryKeyInput.trim() === 'cipher99') {
-      setIsUnlocked(true);
-      setKeyError(false);
-      setShowKeyBar(false);
-    } else {
-      setKeyError(true);
-      setTimeout(() => setKeyError(false), 1200);
-    }
-  };
-
-  const handleQuickUnlock = () => {
-    setSecondaryKeyInput(settings.secondaryPasswordHash);
-    setIsUnlocked(true);
-    setKeyError(false);
-    setShowKeyBar(false);
-  };
-
-  const handleLockBoard = () => {
-    setIsUnlocked(false);
-    setSecondaryKeyInput('');
-  };
-
-  // Handle Sending Message in Enclave View: Form submission handler linked to input and primary Send button
-  const handleSendSecretMessage = async (e: React.FormEvent) => {
+  // -------------------------------------------------------------
+  // ASYMMETRIC OUTBOUND TRANSMISSION & SUPABASE REALTIME DISPATCH
+  // -------------------------------------------------------------
+  const handleSendMessage = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!secretInputText.trim() || isGeneratingCover) return;
 
-    const payload = secretInputText.trim();
+    const trueEncryptedMessageInputText = secretInputText.trim();
     setSecretInputText('');
 
-    // Capture the full array history of the last 5 'cover_message' strings currently displayed on the viewport screen layout
-    const displayedCoverHistory: string[] = [
-      ...thread.decoyMessages.map(d => d.text),
-      ...secretMessages.map(s => s.coverText)
-    ].filter((t): t is string => typeof t === 'string' && t.trim().length > 0).slice(-5);
+    // Active session user Gmail address
+    const currentUserGmailAddress = (
+      thread.sender_email || 
+      thread.senderIdentifier || 
+      (typeof localStorage !== 'undefined' && (() => {
+        try {
+          return JSON.parse(localStorage.getItem('mchat_user_profile') || '{}')?.email;
+        } catch { return ''; }
+      })()) || 
+      'operator@gmail.com'
+    ).trim().toLowerCase();
 
-    // LLM translation runs automatically as the mandatory, default background engine inside Secure Enclave
+    // Target partner Gmail address
+    let targetPartnerGmailAddress = (
+      thread.recipient_email || 
+      thread.recipientIdentifier || 
+      thread.contactName || 
+      ''
+    ).trim().toLowerCase();
+
+    if (!targetPartnerGmailAddress || targetPartnerGmailAddress === 'founder' || targetPartnerGmailAddress === 'rahul') {
+      targetPartnerGmailAddress = (currentUserGmailAddress === 'operator@gmail.com')
+        ? 'founder@gmail.com'
+        : 'operator@gmail.com';
+    } else if (!targetPartnerGmailAddress.includes('@')) {
+      targetPartnerGmailAddress = `${targetPartnerGmailAddress}@gmail.com`;
+    }
+
+    // Enforce strict Gmail-only validation rule
+    if (!isValidGmail(targetPartnerGmailAddress) || !isValidGmail(currentUserGmailAddress)) {
+      console.error(GMAIL_ERROR_MESSAGE, { currentUserGmailAddress, targetPartnerGmailAddress });
+      return;
+    }
+
+    // Capture recent displayed covers for progressive steganographic context
+    const recentCoversHistory: string[] = secretMessages
+      .map(s => s.cover_message || s.coverText)
+      .filter((t): t is string => typeof t === 'string' && t.trim().length > 0)
+      .slice(-5);
+
     setIsGeneratingCover(true);
+
     try {
+      // The moment a message is sent, fetch the Gemini API key securely from process.env.NEXT_PUBLIC_GEMINI_API_KEY.
+      // The serverless LLM automatically rewrites the sensitive payload into a mundane cover sentence.
       const activePersona = thread.persona || persona;
-      const result = await generateSteganoCover(payload, activePersona, displayedCoverHistory);
+      const result = await generateSteganoCover(trueEncryptedMessageInputText, activePersona, recentCoversHistory);
+      const llmGeneratedMundaneCoverText = result.coverText || 'Sounds good, let me check and get back to you shortly.';
 
-      // Rely exclusively on the unique User Email string to identify accounts, route messages, and initialize data sync pipelines
-      const currentSessionUserEmail = (
-        thread.sender_email || 
-        thread.senderIdentifier || 
-        (typeof localStorage !== 'undefined' && (() => {
-          try {
-            return JSON.parse(localStorage.getItem('mchat_user_profile') || '{}')?.email;
-          } catch { return ''; }
-        })()) || 
-        'operator@gmail.com'
-      ).trim().toLowerCase();
-
-      let activeChatPartnerEmail = (
-        thread.recipient_email || 
-        thread.recipientIdentifier || 
-        (thread.contactName || '')
-      ).trim().toLowerCase();
-
-      if (!activeChatPartnerEmail || activeChatPartnerEmail === 'founder' || activeChatPartnerEmail === 'rahul') {
-        activeChatPartnerEmail = (currentSessionUserEmail === 'operator@gmail.com')
-          ? 'founder@gmail.com'
-          : 'operator@gmail.com';
-      } else if (activeChatPartnerEmail === 'operator') {
-        activeChatPartnerEmail = 'operator@gmail.com';
-      } else if (!activeChatPartnerEmail.includes('@')) {
-        activeChatPartnerEmail = `${activeChatPartnerEmail}@gmail.com`;
-      }
-
-      // Mandate Gmail-Only Registration & Targeting: Block transmission if non-Gmail
-      if (!isValidGmail(activeChatPartnerEmail) || !isValidGmail(currentSessionUserEmail)) {
-        console.error(GMAIL_ERROR_MESSAGE, { currentSessionUserEmail, activeChatPartnerEmail });
-        return;
-      }
-
-      const generatedMundaneCoverTextString = result.coverText;
-      const trueEncryptedMessagePayloadText = payload;
-
-      // Fix the Cross-Device Message Transmission Loop over Supabase:
-      // Structure row payload mapping:
-      // {
-      //   "sender_email": currentSessionUserEmail,
-      //   "recipient_email": activeChatPartnerEmail,
-      //   "cover_message": generatedMundaneCoverTextString,
-      //   "secret_payload": trueEncryptedMessagePayloadText
-      // }
-      const msgId = `sec-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
+      const msgId = `msg-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
       const timestampString = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
-      const localUsernameState = (
-        (typeof localStorage !== 'undefined' && (() => {
-          try {
-            return JSON.parse(localStorage.getItem('mchat_user_profile') || '{}')?.username;
-          } catch { return ''; }
-        })()) ||
-        currentSessionUserEmail.split('@')[0] ||
-        'operator'
-      );
-
+      // Save the record directly to the 'public.messages' database table following this dynamic mapping structure:
+      // {
+      //   "sender_email": currentUserGmailAddress,
+      //   "recipient_email": targetPartnerGmailAddress,
+      //   "cover_message": llmGeneratedMundaneCoverText,
+      //   "secret_payload": trueEncryptedMessageInputText
+      // }
       const supabasePayload: MessageRowPayload = {
-        sender_name: localUsernameState,
-        sender_email: currentSessionUserEmail,
-        recipient_email: activeChatPartnerEmail,
-        sender_id: currentSessionUserEmail,
-        recipient_id: activeChatPartnerEmail,
-        cover_message: generatedMundaneCoverTextString,
-        secret_payload: trueEncryptedMessagePayloadText,
+        sender_email: currentUserGmailAddress,
+        recipient_email: targetPartnerGmailAddress,
+        cover_message: llmGeneratedMundaneCoverText,
+        secret_payload: trueEncryptedMessageInputText,
         id: msgId,
         chat_id: thread.id,
-        status: 'delivered',
+        created_at: new Date().toISOString(),
         timestamp: timestampString,
+        sender_name: currentUserGmailAddress.split('@')[0],
       };
 
-      // Execute a real database insert query targeting our shared messages table on Supabase
+      // Asynchronous insert query targeting live public.messages Supabase table
       await supabase.from('messages').insert([supabasePayload]);
 
+      // Local presentation record
       const fullMessageRecord: SecretMessage = {
         id: msgId,
         chatId: thread.id,
         sender: 'user',
-        senderIdentifier: currentSessionUserEmail,
-        sender_email: currentSessionUserEmail,
-        receiver: activeChatPartnerEmail,
-        recipient_email: activeChatPartnerEmail,
-        sender_id: currentSessionUserEmail,
-        recipient_id: activeChatPartnerEmail,
-        cover_message: generatedMundaneCoverTextString,
-        secret_payload: trueEncryptedMessagePayloadText,
-        coverText: generatedMundaneCoverTextString,
-        truePayload: trueEncryptedMessagePayloadText,
+        senderIdentifier: currentUserGmailAddress,
+        sender_email: currentUserGmailAddress,
+        receiver: targetPartnerGmailAddress,
+        recipient_email: targetPartnerGmailAddress,
+        cover_message: llmGeneratedMundaneCoverText,
+        secret_payload: trueEncryptedMessageInputText,
+        coverText: llmGeneratedMundaneCoverText,
+        truePayload: trueEncryptedMessageInputText,
         timestamp: timestampString,
         status: 'sent',
-        urgencyLevel: payload.length > 50 ? 'high' : 'medium',
-        isMasked: hideMessage,
-        reactions: [],
+        urgencyLevel: trueEncryptedMessageInputText.length > 50 ? 'high' : 'medium',
+        isMasked: true,
       };
 
       onSendSecretMessage(fullMessageRecord);
-    } catch (err) {
-      console.error('Failed to transmit masked payload:', err);
+    } catch (err: any) {
+      console.error('Failed to dispatch steganographic message:', err);
     } finally {
       setIsGeneratingCover(false);
     }
   };
 
-  // MediaRecorder Audio Pipeline
-  const startAudioRecording = async () => {
-    try {
-      if (!navigator?.mediaDevices?.getUserMedia) {
-        fallbackAudioSimulation();
-        return;
-      }
-
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      audioChunksRef.current = [];
-      const mediaRecorder = new MediaRecorder(stream);
-      mediaRecorderRef.current = mediaRecorder;
-      audioStartTimeRef.current = Date.now();
-
-      mediaRecorder.ondataavailable = (event) => {
-        if (event.data && event.data.size > 0) {
-          audioChunksRef.current.push(event.data);
-        }
-      };
-
-      mediaRecorder.onstop = async () => {
-        stream.getTracks().forEach((track) => track.stop());
-        const durationSec = Math.max(1, Math.round((Date.now() - audioStartTimeRef.current) / 1000));
-        const mimeType = mediaRecorder.mimeType || 'audio/webm';
-        const audioBlob = new Blob(audioChunksRef.current, { type: mimeType });
-
-        if (audioBlob.size < 50) return;
-
-        setIsProcessingAudio(true);
-        try {
-          const reader = new FileReader();
-          reader.readAsDataURL(audioBlob);
-          reader.onloadend = async () => {
-            const base64Data = (reader.result as string).split(',')[1];
-            const audioUrl = URL.createObjectURL(audioBlob);
-
-            const result = await processAudioStegano(base64Data, mimeType, persona);
-
-            const audioMsg: SecretMessage = {
-              id: `audio-${Date.now()}`,
-              chatId: thread.id,
-              sender: 'user',
-              coverText: result.coverText,
-              truePayload: result.transcription || 'Voice message audio buffer [encrypted payload]',
-              timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-              status: 'delivered',
-              urgencyLevel: 'high',
-              isMasked: true,
-              audioPayload: {
-                audioUrl,
-                durationSeconds: durationSec,
-                mimeType,
-              },
-            };
-
-            onSendSecretMessage(audioMsg);
-            setIsProcessingAudio(false);
-          };
-        } catch (err) {
-          console.error('Audio processing failed:', err);
-          setIsProcessingAudio(false);
-        }
-      };
-
-      mediaRecorder.start();
-      setIsRecordingAudio(true);
-      setRecordingDuration(0);
-
-      recordingTimerRef.current = setInterval(() => {
-        setRecordingDuration((prev) => prev + 1);
-      }, 1000);
-    } catch (err) {
-      console.warn('Microphone permission or hardware unavailable, using simulated voice recording:', err);
-      fallbackAudioSimulation();
-    }
-  };
-
-  const stopAudioRecording = () => {
-    if (recordingTimerRef.current) {
-      clearInterval(recordingTimerRef.current);
-    }
-    setIsRecordingAudio(false);
-    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
-      mediaRecorderRef.current.stop();
-    }
-  };
-
-  // High-fidelity fallback for restricted browser/iframe environments
-  const fallbackAudioSimulation = async () => {
-    setIsProcessingAudio(true);
-    try {
-      const dummyBase64 = 'GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQRChYECGFOAZwE...';
-      const result = await processAudioStegano(dummyBase64, 'audio/webm', persona);
-
-      const audioMsg: SecretMessage = {
-        id: `audio-${Date.now()}`,
-        chatId: thread.id,
-        sender: 'user',
-        coverText: result.coverText,
-        truePayload: result.transcription || 'Audio transcription: Voice note securely verified. Meeting rescheduled to 4 PM.',
-        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-        status: 'delivered',
-        urgencyLevel: 'high',
-        isMasked: true,
-        audioPayload: {
-          durationSeconds: 3,
-          mimeType: 'audio/webm',
-        },
-      };
-
-      onSendSecretMessage(audioMsg);
-    } finally {
-      setIsProcessingAudio(false);
-    }
-  };
-
-  // Copy Room Link Handler
-  const handleCopyRoomLink = () => {
-    const origin = typeof window !== 'undefined' ? window.location.origin : 'https://mchat.app';
-    const secretToken = btoa(`mchat:${thread.id}:${Date.now()}`).replace(/=/g, '');
-    const inviteUrl = `${origin}/#room=${encodeURIComponent(thread.id)}&token=${secretToken}`;
-    if (navigator?.clipboard?.writeText) {
-      navigator.clipboard.writeText(inviteUrl).catch(() => {});
-    }
-    setLinkCopied(true);
-    setTimeout(() => setLinkCopied(false), 2000);
-  };
-
-  // Handle Sending Plain Decoy Message
-  const handleSendDecoy = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!decoyInputText.trim()) return;
-    onSendDecoyMessage(decoyInputText.trim());
-    setDecoyInputText('');
-  };
-
   return (
-    <div className="flex flex-col h-full bg-[#080a0f] text-slate-100 select-none relative overflow-hidden">
-      {/* Chat Room Top Bar */}
-      <div className="h-16 border-b border-[#181d29] px-4 flex items-center justify-between bg-[#0b0e15]/95 backdrop-blur-md shrink-0 z-20">
+    <div className="flex-1 flex flex-col h-full bg-[#07090e] text-slate-100 overflow-hidden font-sans select-none">
+      {/* Top Navigation & Enclave Header */}
+      <header className="h-16 border-b border-[#151c2c] px-4 sm:px-6 flex items-center justify-between bg-[#0b0e17]/95 backdrop-blur-md shrink-0 z-20">
         <div className="flex items-center gap-3">
           <button
             onClick={onBackToDashboard}
-            className="p-2 -ml-1 rounded-lg hover:bg-[#151a26] text-zinc-400 hover:text-white transition-colors"
-            title="Back to conversations"
+            className="p-2 rounded-xl bg-[#111726] hover:bg-[#182136] border border-[#202b42] text-zinc-400 hover:text-white transition-colors"
+            title="Return to Channel Directory"
           >
-            <ArrowLeft className="w-5 h-5" />
+            <ArrowLeft className="w-4 h-4" />
           </button>
 
-          {/* Contact Avatar - clickable for deliberate profile details */}
-          <div 
-            onClick={() => setShowProfileModal(true)}
-            className="relative cursor-pointer group"
-            title="Click to view contact info"
-          >
-            <div className="w-10 h-10 rounded-full flex items-center justify-center font-bold text-sm border bg-[#161a25] border-[#242b3b] text-cyan-300 group-hover:border-cyan-500/50 transition-colors">
-              {avatarInitial}
+          {/* Partner Identity Indicator */}
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-cyan-500/20 to-blue-600/10 border border-cyan-500/40 flex items-center justify-center font-bold text-sm text-cyan-300 shadow-[0_0_15px_rgba(6,182,212,0.15)]">
+              {partnerInitial}
             </div>
-            <span className="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-emerald-500 border-2 border-[#0b0e15]" />
-          </div>
 
-          {/* Contact Name & Clean Status (Strictly masked fake name or anonymous placeholder) */}
-          <div 
-            onClick={() => setShowProfileModal(true)}
-            className="cursor-pointer group"
-            title="Click to view contact info"
-          >
-            <div className="flex items-center gap-2">
-              <h2 className="font-semibold text-sm text-white tracking-tight group-hover:text-cyan-300 transition-colors">
-                {maskedPortalTitle}
-              </h2>
-              <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-cyan-500/10 text-cyan-400 border border-cyan-500/20 uppercase tracking-wider">
-                Masked
-              </span>
-            </div>
-            <div className="flex items-center gap-1.5 text-xs text-zinc-400">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-              <span>Online</span>
-            </div>
-          </div>
-        </div>
-
-        {/* Action Controls */}
-        <div className="flex items-center gap-2">
-          {/* Custom Gesture & Trigger Protocol Quick Status / Settings Trigger */}
-          <button
-            onClick={onOpenPersonaConfig}
-            className="hidden sm:flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#141926] hover:bg-[#1a2132] border border-[#222a3d] hover:border-cyan-500/40 text-xs transition-colors group"
-            title="Configure Custom Trigger (Puter.js serverless KV store)"
-          >
-            <Sparkles className="w-3.5 h-3.5 text-cyan-400 group-hover:rotate-12 transition-transform" />
-            <span className="text-[10px] font-mono text-zinc-400 uppercase">Trigger:</span>
-            <span className="text-[11px] font-mono text-cyan-300 max-w-[110px] truncate">
-              {settings.gesture_trigger_protocol?.mode === 'stegano-codeword'
-                ? `"${settings.gesture_trigger_protocol.codeWord || 'chameleon'}"`
-                : settings.gesture_trigger_protocol?.mode === 'multi-emoji'
-                ? settings.gesture_trigger_protocol.emojiSequence?.join(' ') || '👍 ❤️'
-                : settings.gesture_trigger_protocol?.action || 'Long-press'}
-            </span>
-          </button>
-
-          {/* Share Drawer / Popover Menu Trigger */}
-          <div className="relative">
-            <button
-              onClick={() => setShowShareMenu(!showShareMenu)}
-              className={`p-2 rounded-lg border transition-all ${
-                showShareMenu
-                  ? 'bg-cyan-500/15 text-cyan-300 border-cyan-500/40'
-                  : 'bg-[#141926] text-zinc-400 border-[#222a3d] hover:bg-[#1a2132] hover:text-white'
-              }`}
-              title="Share Menu"
-            >
-              <Share2 className="w-4 h-4" />
-            </button>
-
-            {/* Share Menu Drawer / Popover */}
-            {showShareMenu && (
-              <div className="absolute right-0 mt-2 w-64 bg-[#0e121b] border border-[#232b3d] rounded-xl shadow-2xl p-2 z-50 animate-fade-in select-none">
-                <div className="px-2.5 py-1.5 border-b border-[#1b2234] mb-1.5 flex items-center justify-between">
-                  <span className="text-[11px] font-semibold text-zinc-300 uppercase tracking-wider">Share Conversation</span>
-                  <button 
-                    onClick={() => setShowShareMenu(false)}
-                    className="p-1 rounded text-zinc-500 hover:text-zinc-300 hover:bg-[#182030] transition-colors"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-
-                <div className="space-y-1">
-                  {/* Distinct, premium button element labeled "Generate QR Code" */}
-                  <button
-                    onClick={() => {
-                      setShowShareMenu(false);
-                      setIsQrModalOpen(true);
-                    }}
-                    className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg bg-gradient-to-r from-cyan-500/15 to-blue-500/10 hover:from-cyan-500/25 hover:to-blue-500/20 border border-cyan-500/40 text-cyan-200 text-xs font-semibold transition-all group shadow-sm text-left"
-                  >
-                    <div className="w-7 h-7 rounded-md bg-cyan-500/20 flex items-center justify-center text-cyan-300 shrink-0 group-hover:scale-105 transition-transform">
-                      <QrCode className="w-4 h-4" />
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <div className="text-white text-xs font-medium">Generate QR Code</div>
-                      <div className="text-[10px] text-cyan-400/80">Scan with secondary device</div>
-                    </div>
-                  </button>
-
-                  {/* Copy Direct Room Link */}
-                  <button
-                    onClick={handleCopyRoomLink}
-                    className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg hover:bg-[#161c2b] text-zinc-300 hover:text-white text-xs transition-colors text-left"
-                  >
-                    <div className="w-7 h-7 rounded-md bg-[#161b27] flex items-center justify-center text-zinc-400 shrink-0">
-                      {linkCopied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <div className="text-xs">{linkCopied ? 'Link Copied!' : 'Copy Invitation Link'}</div>
-                      <div className="text-[10px] text-zinc-500">Secure room landing token</div>
-                    </div>
-                  </button>
-                </div>
-              </div>
-            )}
-          </div>
-
-          {/* Discreet Key Toggle Button */}
-          <button
-            onClick={() => {
-              if (isUnlocked) {
-                handleLockBoard();
-              } else {
-                setShowKeyBar(!showKeyBar);
-              }
-            }}
-            className={`p-2 rounded-lg border transition-all ${
-              isUnlocked
-                ? 'bg-cyan-500/15 text-cyan-300 border-cyan-500/40 hover:bg-cyan-500/25'
-                : 'bg-[#141926] text-zinc-400 border-[#222a3d] hover:bg-[#1a2132] hover:text-white'
-            }`}
-            title={isUnlocked ? 'Lock channel' : 'Enter key'}
-          >
-            {isUnlocked ? <Unlock className="w-4 h-4 text-cyan-400" /> : <KeyRound className="w-4 h-4" />}
-          </button>
-
-          {/* Contact Details Info Button */}
-          <button
-            onClick={() => setShowProfileModal(true)}
-            className="p-2 rounded-lg bg-[#141926] hover:bg-[#1a2132] border border-[#222a3d] text-zinc-400 hover:text-white transition-colors"
-            title="Contact details"
-          >
-            <Info className="w-4 h-4" />
-          </button>
-        </div>
-      </div>
-
-      {/* Discreet Key Input Bar */}
-      {(!isUnlocked && showKeyBar) && (
-        <div className="bg-[#0f121a] border-b border-[#1c2334] p-2.5 px-4 flex items-center justify-between gap-3 animate-fade-in z-10 shadow-sm">
-          <div className="text-xs text-zinc-300 flex items-center gap-2">
-            <Lock className="w-3.5 h-3.5 text-cyan-400" />
-            <span>Channel Key</span>
-          </div>
-
-          <form onSubmit={handleUnlockSubmit} className="flex items-center gap-2">
-            <input
-              type="password"
-              value={secondaryKeyInput}
-              onChange={(e) => setSecondaryKeyInput(e.target.value)}
-              placeholder="Enter key"
-              autoFocus
-              className={`px-3 py-1 bg-[#141924] border rounded-lg text-xs text-white placeholder-zinc-500 focus:outline-none w-36 sm:w-44 transition-colors ${
-                keyError ? 'border-rose-500 text-rose-300' : 'border-[#263046] focus:border-cyan-500/60'
-              }`}
-            />
-            <button
-              type="submit"
-              className="px-3 py-1 bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-500/40 text-cyan-300 text-xs font-medium rounded-lg transition-colors whitespace-nowrap"
-            >
-              Verify
-            </button>
-            <button
-              type="button"
-              onClick={handleQuickUnlock}
-              className="px-2 py-1 bg-[#1a2130] hover:bg-[#222a3d] border border-[#2b354e] text-zinc-400 hover:text-zinc-200 text-xs rounded-lg transition-colors"
-              title="Use preset"
-            >
-              Preset
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowKeyBar(false)}
-              className="p-1 text-zinc-500 hover:text-zinc-300"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          </form>
-        </div>
-      )}
-
-      {/* Dynamic Trigger Active Banner: Displayed when code word, emoji sequence, or gesture bypass is validated */}
-      {isTriggerBypassed && (
-        <div className="bg-gradient-to-r from-cyan-950/90 via-[#0e1628] to-blue-950/90 border-b border-cyan-500/40 px-4 py-2.5 flex items-center justify-between text-xs animate-fade-in shadow-xl z-20">
-          <div className="flex items-center gap-2.5 text-cyan-200">
-            <div className="w-6 h-6 rounded-md bg-cyan-500/20 border border-cyan-500/40 flex items-center justify-center shrink-0">
-              <Sparkles className="w-3.5 h-3.5 text-cyan-300 animate-spin" />
-            </div>
             <div>
-              <div className="font-semibold text-white flex items-center gap-2">
-                <span>Trigger Validated</span>
-                <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-cyan-500/20 text-cyan-300 border border-cyan-500/30 uppercase">
-                  {triggerBypassSource === 'codeword' ? 'Steganographic Code Word' : triggerBypassSource === 'multi-emoji' ? 'Multi-Emoji Sequence' : 'Custom Gesture'}
+              <div className="flex items-center gap-2">
+                <span className="font-semibold text-sm text-white">{partnerDisplayName}</span>
+                <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-cyan-500/10 text-cyan-300 border border-cyan-500/30">
+                  {partnerEmail}
                 </span>
               </div>
-              <div className="text-[11px] text-zinc-400">
-                LLM cover text mask bypassed · Ephemeral RAM countdown active
+              <div className="text-[11px] text-zinc-400 flex items-center gap-1.5 font-mono">
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                <span>Encrypted Enclave Active</span>
+                <span className="text-zinc-600">·</span>
+                <span className="text-cyan-400/80">LLM Masking: Gemini 3.8 Flash</span>
               </div>
             </div>
           </div>
+        </div>
 
-          <div className="flex items-center gap-2.5">
-            <div className="flex items-center gap-1.5 font-mono text-cyan-300 bg-black/60 px-2.5 py-1 rounded-lg border border-cyan-500/40 text-xs font-bold">
-              <Timer className="w-3.5 h-3.5 text-cyan-400 animate-pulse" />
-              <span>{triggerBypassSecondsLeft.toFixed(1)}s TTL</span>
+        {/* Header Right Actions */}
+        <div className="flex items-center gap-2">
+          {/* Global Reveal / Peek Toggle */}
+          <button
+            onClick={() => setRevealAllSecrets(!revealAllSecrets)}
+            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-semibold font-mono transition-all ${
+              revealAllSecrets 
+                ? 'bg-amber-500/15 border-amber-500/40 text-amber-300 shadow-[0_0_15px_rgba(245,158,11,0.2)]'
+                : 'bg-[#111726] border-[#202b42] text-zinc-400 hover:text-white hover:bg-[#182136]'
+            }`}
+            title="Toggle between mundane cover camouflage view and true payload decipher view"
+          >
+            {revealAllSecrets ? <EyeOff className="w-3.5 h-3.5 text-amber-400" /> : <Eye className="w-3.5 h-3.5 text-cyan-400" />}
+            <span className="hidden sm:inline">{revealAllSecrets ? 'Hide Real Payloads' : 'Peek Real Payloads'}</span>
+          </button>
+
+          {/* Stegano Engine Settings */}
+          <button
+            onClick={onOpenPersonaConfig}
+            className="p-2 rounded-lg bg-[#111726] hover:bg-[#182136] border border-[#202b42] text-zinc-400 hover:text-white transition-colors"
+            title="Steganographic Persona & Camouflage Tuning"
+          >
+            <Sparkles className="w-4 h-4 text-cyan-400" />
+          </button>
+        </div>
+      </header>
+
+      {/* Main Conversation Stream Viewport */}
+      <div className="flex-1 p-4 sm:p-6 overflow-y-auto space-y-4 max-w-3xl w-full mx-auto">
+        {/* Security Enclave Watermark */}
+        <div className="text-center my-2">
+          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#0c121e] border border-[#1b253b] text-[10px] font-mono text-zinc-400">
+            <Lock className="w-3 h-3 text-cyan-400" />
+            <span>Asymmetric Steganographic Channel · Messages Synced to Supabase Realtime</span>
+          </div>
+        </div>
+
+        {secretMessages.length === 0 ? (
+          <div className="p-8 rounded-2xl bg-[#090d16]/80 border border-[#141d2d] text-center my-8">
+            <div className="w-12 h-12 rounded-2xl bg-[#0f1726] border border-[#1d2b44] flex items-center justify-center text-cyan-400 mx-auto mb-3">
+              <Mail className="w-6 h-6" />
             </div>
-            <button
-              onClick={handlePanicSnapBypass}
-              className="px-2.5 py-1 bg-rose-600/90 hover:bg-rose-500 text-white font-medium text-[11px] rounded-lg transition-colors flex items-center gap-1 shadow-sm"
-              title="Immediate emergency re-mask"
-            >
-              <EyeOff className="w-3 h-3" />
-              <span className="hidden sm:inline">Panic Re-Mask</span>
-            </button>
+            <h4 className="text-sm font-semibold text-white">Chamber Empty</h4>
+            <p className="text-xs text-zinc-400 mt-1 max-w-sm mx-auto">
+              Type your sensitive message below. The serverless Gemini pipeline will automatically convert it into a mundane cover text string before writing to public.messages.
+            </p>
           </div>
-        </div>
-      )}
+        ) : (
+          secretMessages.map(msg => {
+            const isUser = msg.sender === 'user';
+            const isRevealed = revealAllSecrets || revealedMessageIds.has(msg.id);
+            const coverText = msg.cover_message || msg.coverText || 'Mundane update text';
+            const secretPayload = msg.secret_payload || msg.truePayload || '';
 
-      {/* Interactive Multi-Emoji Trigger Bar (when mode is multi-emoji) */}
-      {settings.gesture_trigger_protocol?.mode === 'multi-emoji' && (
-        <div className="px-4 py-1.5 bg-[#0a0d14] border-b border-[#171c28] flex items-center justify-between text-[11px] text-zinc-400">
-          <div className="flex items-center gap-2">
-            <span className="font-mono text-zinc-500 text-[10px] uppercase">Emoji Trigger Sequence:</span>
-            <span className="text-cyan-300 font-semibold">{settings.gesture_trigger_protocol.emojiSequence?.join(' ')}</span>
-            {emojiTapHistory.length > 0 && (
-              <span className="text-[10px] font-mono text-zinc-500">
-                (Tapped: {emojiTapHistory.join(' ')})
-              </span>
-            )}
-          </div>
-          <div className="flex items-center gap-1">
-            {['👍', '❤️', '🔥', '😊', '✅', '⭐'].map(emoji => (
-              <button
-                key={emoji}
-                type="button"
-                onClick={() => handleEmojiTap(emoji)}
-                className="w-6 h-6 rounded hover:bg-[#161c2b] active:scale-90 text-sm flex items-center justify-center transition-all"
-                title={`Tap ${emoji}`}
-              >
-                {emoji}
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {/* Messages Stream View */}
-      <div className="flex-1 overflow-y-auto p-4 space-y-3">
-        {/* Subtle Date Separator - only displayed when there are messages to show */}
-        {((!isUnlocked && !isTriggerBypassed && thread.decoyMessages.length > 0) ||
-          ((isUnlocked || isTriggerBypassed) && secretMessages.length > 0)) && (
-          <div className="flex justify-center my-2">
-            <span className="text-[11px] font-mono text-zinc-500 bg-[#0f121a] px-3 py-0.5 rounded-full border border-[#1b202e]">
-              Today
-            </span>
-          </div>
-        )}
-
-        {/* When Locked and Trigger NOT bypassed: Display ordinary decoy conversation */}
-        {(!isUnlocked && !isTriggerBypassed) && (
-          <>
-            {thread.decoyMessages.map((msg) => {
-              const isUser = msg.sender === 'user';
-              return (
-                <div key={msg.id} className={`flex flex-col ${isUser ? 'items-end' : 'items-start'} my-2`}>
-                  <div className="flex items-center gap-1.5 px-1 mb-1 text-[11px] font-mono text-zinc-500">
-                    <span>{isUser ? 'You' : persona.displayName}</span>
-                    <span>·</span>
-                    <span>{msg.timestamp}</span>
-                  </div>
-                  <div className={`max-w-[85%] sm:max-w-[70%] rounded-2xl p-3.5 text-sm ${
-                    isUser
-                      ? 'bg-[#131724] border border-[#21283a] text-slate-100'
-                      : 'bg-[#0f121a] border border-[#1b202e] text-slate-200'
-                  }`}>
-                    <p className="leading-relaxed">{msg.text}</p>
-                  </div>
-                </div>
-              );
-            })}
-          </>
-        )}
-
-        {/* When Unlocked OR Custom Trigger Bypassed: Display Messages with Micro-Gesture triggers and true payload */}
-        {(isUnlocked || isTriggerBypassed) && (
-          <>
-            {secretMessages.map((msg) => (
-              <MessageBubble
+            return (
+              <div 
                 key={msg.id}
-                message={msg}
-                isUnlocked={true}
-                ttlSeconds={settings.ttlSeconds}
-                microGestureType={settings.microGestureType}
-                longPressDurationMs={settings.longPressDurationMs}
-                contactName={thread.persona?.displayName || persona.displayName}
-                onToggleReaction={onToggleReaction}
-                gestureProtocol={settings.gesture_trigger_protocol}
-                externalRevealed={isTriggerBypassed}
-                onEmojiSequenceTap={(_, emoji) => handleEmojiTap(emoji, msg.id)}
-              />
-            ))}
-          </>
-        )}
+                className={`flex flex-col ${isUser ? 'items-end' : 'items-start'} animate-fade-in group`}
+              >
+                {/* Sender Tag */}
+                <div className="text-[10px] font-mono text-zinc-400 mb-1 px-1 flex items-center gap-1.5">
+                  <span>{isUser ? 'You' : partnerDisplayName}</span>
+                  <span>·</span>
+                  <span>{msg.timestamp}</span>
+                </div>
 
+                {/* Message Bubble Card */}
+                <div 
+                  className={`max-w-[85%] sm:max-w-[75%] rounded-2xl p-4 shadow-lg transition-all ${
+                    isUser
+                      ? 'bg-gradient-to-br from-[#121a2c] to-[#0d1422] border border-cyan-500/30 text-white shadow-cyan-950/20'
+                      : 'bg-[#0e1422] border border-[#1f2b42] text-zinc-100 shadow-black/40'
+                  }`}
+                >
+                  {/* Default View: Mundane LLM-Generated Cover Text */}
+                  <div>
+                    <div className="flex items-center justify-between gap-3 pb-1.5 mb-2 border-b border-[#1b253b]">
+                      <span className="text-[10px] font-mono font-medium text-cyan-400 flex items-center gap-1">
+                        <Sparkles className="w-3 h-3" />
+                        <span>Mundane Cover Camouflage</span>
+                      </span>
+
+                      <button
+                        type="button"
+                        onClick={() => toggleMessageReveal(msg.id)}
+                        className="text-[10px] font-mono text-zinc-400 hover:text-cyan-300 underline flex items-center gap-1"
+                      >
+                        {isRevealed ? 'Hide Payload' : 'Peek Real Payload'}
+                      </button>
+                    </div>
+
+                    <p className="text-xs leading-relaxed text-zinc-200">
+                      {coverText}
+                    </p>
+                  </div>
+
+                  {/* True Decrypted Secret Payload (Displayed upon peek or reveal toggle) */}
+                  {isRevealed && (
+                    <div className="mt-3 pt-3 border-t border-cyan-500/20 bg-[#070b14]/80 p-3 rounded-xl border border-cyan-500/40 animate-fade-in shadow-inner">
+                      <div className="flex items-center justify-between text-[10px] font-mono text-emerald-400 mb-1">
+                        <span className="flex items-center gap-1 font-bold">
+                          <Lock className="w-3 h-3 text-emerald-400" />
+                          <span>DECRYPTED SENSITIVE PAYLOAD</span>
+                        </span>
+                        <span className="text-zinc-500">RAW RAM</span>
+                      </div>
+                      <p className="text-xs font-mono text-emerald-200 whitespace-pre-wrap break-words selection:bg-emerald-500/30">
+                        {secretPayload}
+                      </p>
+                    </div>
+                  )}
+                </div>
+
+                {/* Delivery status */}
+                <div className="text-[10px] font-mono text-zinc-400 mt-1 px-1 flex items-center gap-1">
+                  <ShieldCheck className="w-3 h-3 text-cyan-400" />
+                  <span>public.messages · realtime sync</span>
+                </div>
+              </div>
+            );
+          })
+        )}
         <div ref={messagesEndRef} />
       </div>
 
-      {/* Bottom Message Composition Bar */}
-      <div className="border-t border-[#181d29] bg-[#0c0e15] p-3 px-4 shrink-0">
-        {isUnlocked ? (
-          /* Unlocked Real Messaging Board Composer */
-          <div className="space-y-2">
-            {/* Control Bar: Hide Message Mechanical Toggle & Status */}
-            <div className="flex items-center justify-between px-1">
-              {/* Clean Mechanical Toggle Switch Component labeled "Hide Message" */}
-              <label className="flex items-center gap-2 cursor-pointer select-none group">
-                <div className="relative inline-flex items-center cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={hideMessage}
-                    onChange={(e) => setHideMessage(e.target.checked)}
-                    className="sr-only peer"
-                  />
-                  <div className="w-8 h-4.5 bg-zinc-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-3.5 peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-zinc-300 after:border after:rounded-full after:h-3.5 after:w-3.5 after:transition-all peer-checked:bg-cyan-500 shadow-inner"></div>
-                </div>
-                <div className="flex items-center gap-1.5">
-                  <span className={`text-xs font-semibold tracking-tight transition-colors ${
-                    hideMessage ? 'text-cyan-300' : 'text-zinc-400'
-                  }`}>
-                    Hide Message
-                  </span>
-                  <span className={`text-[10px] font-mono px-1.5 py-0.2 rounded border ${
-                    hideMessage 
-                      ? 'bg-cyan-500/10 text-cyan-400 border-cyan-500/20' 
-                      : 'bg-zinc-800 text-zinc-400 border-zinc-700'
-                  }`}>
-                    {hideMessage ? 'ENCRYPT ON' : 'PLAIN ON'}
-                  </span>
-                </div>
-              </label>
-
-              {/* Audio / Translation Processing Feedback */}
-              {(isGeneratingCover || isProcessingAudio) && (
-                <div className="flex items-center gap-1.5 text-xs text-cyan-300 animate-pulse font-mono">
-                  <Loader2 className="w-3.5 h-3.5 animate-spin text-cyan-400" />
-                  <span>{isProcessingAudio ? 'Concealing voice note...' : 'Masking message...'}</span>
-                </div>
-              )}
-            </div>
-
-            {/* Audio Recording Status Strip */}
-            {isRecordingAudio && (
-              <div className="p-2.5 rounded-xl bg-rose-500/10 border border-rose-500/30 flex items-center justify-between text-xs text-rose-300 animate-fade-in">
-                <div className="flex items-center gap-2">
-                  <span className="w-2.5 h-2.5 rounded-full bg-rose-500 animate-ping" />
-                  <span className="font-semibold">Recording Voice Input</span>
-                  <span className="font-mono text-rose-200">
-                    {String(Math.floor(recordingDuration / 60)).padStart(2, '0')}:{String(recordingDuration % 60).padStart(2, '0')}
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={stopAudioRecording}
-                  className="px-2.5 py-1 bg-rose-600 hover:bg-rose-500 text-white font-medium text-[11px] rounded-lg transition-colors flex items-center gap-1"
-                >
-                  <Square className="w-3 h-3 fill-current" />
-                  <span>Finish & Mask</span>
-                </button>
-              </div>
-            )}
-
-            {/* Input Composer Layout */}
-            <form onSubmit={handleSendSecretMessage} className="flex items-center gap-2">
-              {/* Main text message composer box with dynamic invisible typing state */}
-              <input
-                type="text"
-                value={secretInputText}
-                onChange={(e) => setSecretInputText(e.target.value)}
-                placeholder={hideMessage ? "Typing securely..." : "Type a message..."}
-                disabled={isGeneratingCover || isProcessingAudio || isRecordingAudio}
-                style={{
-                  backgroundColor: '#131824',
-                  color: hideMessage ? '#131824' : '#f1f5f9',
-                  caretColor: '#22d3ee',
-                }}
-                className="flex-1 rounded-xl px-4 py-2.5 text-xs font-medium placeholder-zinc-500 border border-[#222a3d] focus:outline-none focus:border-cyan-500/60 transition-colors shadow-inner"
-              />
-
-              {/* Functional Microphone Recording Button within Composer Panel */}
+      {/* COMPOSER ENTRY FIELD CONTAINER */}
+      <div className="p-4 sm:p-6 bg-[#0b0e17]/95 border-t border-[#151c2c] shrink-0 z-20">
+        <div className="max-w-3xl w-full mx-auto space-y-2.5">
+          {/* Mechanical "Hide Message" Typography Canvas Switch Toolbar */}
+          <div className="flex items-center justify-between text-xs px-1">
+            <div className="flex items-center gap-2">
+              {/* Mechanical Toggle Switch */}
               <button
                 type="button"
-                onClick={isRecordingAudio ? stopAudioRecording : startAudioRecording}
-                disabled={isGeneratingCover || isProcessingAudio}
-                className={`p-2.5 rounded-xl border transition-all flex items-center justify-center shrink-0 ${
-                  isRecordingAudio
-                    ? 'bg-rose-600 border-rose-500 text-white shadow-[0_0_15px_rgba(244,63,94,0.4)] animate-pulse'
-                    : 'bg-[#141926] hover:bg-[#1c2234] border-[#222a3d] text-zinc-300 hover:text-white'
+                onClick={() => setHideMessage(!hideMessage)}
+                className={`flex items-center gap-2 px-3 py-1.5 rounded-lg border text-xs font-mono font-medium transition-all ${
+                  hideMessage 
+                    ? 'bg-cyan-500/15 border-cyan-500/40 text-cyan-300 shadow-[0_0_12px_rgba(6,182,212,0.25)]' 
+                    : 'bg-[#121826] border-[#222e44] text-zinc-400 hover:text-white'
                 }`}
-                title={isRecordingAudio ? 'Stop recording' : 'Record voice steganography'}
+                title="When switched ON, dynamically matches the input font typography color to the dark canvas background box color exactly (#131824)"
               >
-                {isRecordingAudio ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
+                <div className={`w-3.5 h-3.5 rounded-full border transition-colors ${
+                  hideMessage ? 'bg-cyan-400 border-cyan-300' : 'bg-zinc-700 border-zinc-600'
+                }`} />
+                <span>Hide Message (Canvas Color Match #131824): {hideMessage ? 'ACTIVE' : 'OFF'}</span>
               </button>
 
-              {/* Send Button */}
-              <button
-                type="submit"
-                disabled={!secretInputText.trim() || isGeneratingCover || isProcessingAudio}
-                className="px-4 py-2.5 bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 disabled:opacity-40 text-[#07090e] font-semibold text-xs rounded-xl shadow transition-all flex items-center gap-1.5 shrink-0"
-              >
-                {isGeneratingCover ? (
-                  <Loader2 className="w-4 h-4 animate-spin text-black" />
-                ) : (
-                  <Send className="w-4 h-4" />
-                )}
-              </button>
-            </form>
+              <span className="hidden sm:inline text-[10px] font-mono text-zinc-500">
+                {hideMessage ? 'Keystrokes invisible to onlookers' : 'Plaintext visible on screen'}
+              </span>
+            </div>
+
+            {/* Processing Feedback */}
+            {isGeneratingCover && (
+              <div className="flex items-center gap-1.5 font-mono text-xs text-cyan-400 animate-pulse">
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                <span>Masking via Gemini LLM...</span>
+              </div>
+            )}
           </div>
-        ) : (
-          /* Normal Decoy Input Area */
-          <form onSubmit={handleSendDecoy} className="flex items-center gap-2">
+
+          {/* Composer Input & Send Button */}
+          <form onSubmit={handleSendMessage} className="flex items-center gap-2.5">
+            {/* Main Text Message Composer Box with dynamic canvas typography matching */}
             <input
               type="text"
-              value={decoyInputText}
-              onChange={(e) => setDecoyInputText(e.target.value)}
-              placeholder="Message..."
+              value={secretInputText}
+              onChange={(e) => setSecretInputText(e.target.value)}
+              placeholder={hideMessage ? "Typing securely in concealed #131824 canvas..." : "Type sensitive secret payload..."}
+              disabled={isGeneratingCover}
               style={{
                 backgroundColor: '#131824',
-                color: '#f1f5f9',
+                color: hideMessage ? '#131824' : '#f1f5f9',
+                caretColor: '#22d3ee',
               }}
-              className="flex-1 rounded-xl px-4 py-2.5 text-xs font-medium placeholder-zinc-500 border border-[#222a3d] focus:outline-none focus:border-zinc-500 transition-colors shadow-inner"
+              className="flex-1 rounded-xl px-4 py-3 text-xs font-medium placeholder-zinc-500 border border-[#222a3d] focus:outline-none focus:border-cyan-500/60 transition-colors shadow-inner font-mono"
             />
+
+            {/* Outbound Send Button */}
             <button
               type="submit"
-              disabled={!decoyInputText.trim()}
-              className="px-4 py-2.5 bg-[#171d2b] hover:bg-[#20283c] disabled:opacity-40 text-zinc-200 text-xs font-medium rounded-xl transition-colors flex items-center gap-1.5"
+              disabled={!secretInputText.trim() || isGeneratingCover}
+              className="px-5 py-3 bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 disabled:opacity-40 text-[#07090e] font-semibold text-xs rounded-xl shadow-lg shadow-cyan-500/20 transition-all flex items-center gap-2 shrink-0 group font-mono"
             >
-              <Send className="w-3.5 h-3.5" />
+              {isGeneratingCover ? (
+                <Loader2 className="w-4 h-4 animate-spin text-black" />
+              ) : (
+                <>
+                  <span>Send</span>
+                  <Send className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
+                </>
+              )}
             </button>
           </form>
-        )}
-      </div>
-
-      {/* Share QR Code Modal Popup (Allows external devices to scan and connect) */}
-      <ShareQrModal
-        isOpen={isQrModalOpen}
-        onClose={() => setIsQrModalOpen(false)}
-        roomId={thread.id}
-        roomName={maskedPortalTitle}
-      />
-
-      {/* Deliberate Profile Details Modal (Shown only when explicitly asked) */}
-      {showProfileModal && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="w-full max-w-sm bg-[#0f121a] border border-[#21283a] rounded-2xl shadow-2xl overflow-hidden flex flex-col">
-            <div className="p-4 border-b border-[#1c2232] flex items-center justify-between bg-[#131722]">
-              <div className="flex items-center gap-2">
-                <User className="w-4 h-4 text-cyan-400" />
-                <h3 className="font-semibold text-sm text-white">Contact Info</h3>
-              </div>
-              <button
-                onClick={() => setShowProfileModal(false)}
-                className="p-1 rounded-lg text-zinc-400 hover:text-white hover:bg-[#1f2536] transition-colors"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="p-5 space-y-4 text-xs">
-              <div className="flex items-center gap-3 pb-3 border-b border-[#1a2130]">
-                <div className="w-12 h-12 rounded-full bg-[#1b2234] border border-[#28334d] flex items-center justify-center font-bold text-base text-cyan-300">
-                  {avatarInitial}
-                </div>
-                <div>
-                  <h4 className="font-semibold text-sm text-white">{maskedPortalTitle}</h4>
-                  <p className="text-zinc-400 text-[11px]">Masked persona contact</p>
-                </div>
-              </div>
-
-              {persona.relationship && (
-                <div className="flex items-start gap-2.5">
-                  <Heart className="w-4 h-4 text-zinc-400 shrink-0 mt-0.5" />
-                  <div>
-                    <div className="text-zinc-500 text-[10px] uppercase font-mono">Relationship</div>
-                    <div className="text-zinc-200">{persona.relationship}</div>
-                  </div>
-                </div>
-              )}
-
-              {persona.location && (
-                <div className="flex items-start gap-2.5">
-                  <MapPin className="w-4 h-4 text-zinc-400 shrink-0 mt-0.5" />
-                  <div>
-                    <div className="text-zinc-500 text-[10px] uppercase font-mono">Location</div>
-                    <div className="text-zinc-200">{persona.location}</div>
-                  </div>
-                </div>
-              )}
-
-              {persona.backgroundDossier && (
-                <div className="flex items-start gap-2.5">
-                  <FileText className="w-4 h-4 text-zinc-400 shrink-0 mt-0.5" />
-                  <div>
-                    <div className="text-zinc-500 text-[10px] uppercase font-mono">Notes</div>
-                    <div className="text-zinc-300 leading-relaxed">{persona.backgroundDossier}</div>
-                  </div>
-                </div>
-              )}
-            </div>
-
-            <div className="p-3 border-t border-[#1c2232] bg-[#11141e] flex justify-end">
-              <button
-                onClick={() => setShowProfileModal(false)}
-                className="px-3 py-1.5 bg-[#1b2132] hover:bg-[#252c42] text-zinc-200 text-xs rounded-lg transition-colors"
-              >
-                Close
-              </button>
-            </div>
-          </div>
         </div>
-      )}
+      </div>
     </div>
   );
 };

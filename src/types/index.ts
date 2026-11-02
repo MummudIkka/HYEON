@@ -1,20 +1,21 @@
-export type AuthRoutingProfile = 'onboarding' | 'locked' | 'decoy' | 'standard' | 'secure';
+export type AuthRoutingProfile = 'locked' | 'secure';
 
 export interface UserProfile {
   id: string;
   email: string;
+  displayName?: string;
   username?: string;
-  masterPassword?: string;
   password?: string;
-  duressPassword: string; // Decoy partition trigger
-  normalPassword: string; // Standard chat partition trigger
-  securePassword: string; // Secure enclave trigger
-  duressPin?: string;     // e.g. "9999"
-  normalPin?: string;     // e.g. "1234"
-  securePin?: string;     // e.g. "0429"
-  includeDecoyPartition: boolean;
-  includeStandardPartition: boolean;
-  hasCompletedOnboarding: boolean;
+  masterPassword?: string;
+  duressPassword?: string;
+  normalPassword?: string;
+  securePassword?: string;
+  duressPin?: string;
+  normalPin?: string;
+  securePin?: string;
+  includeDecoyPartition?: boolean;
+  includeStandardPartition?: boolean;
+  hasCompletedOnboarding?: boolean;
   createdAt: string;
 }
 

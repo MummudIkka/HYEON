@@ -4,7 +4,7 @@ import { createClient } from '@supabase/supabase-js';
 export const SUPABASE_URL = 
   (typeof process !== 'undefined' && process.env?.NEXT_PUBLIC_SUPABASE_URL) || 
   (typeof import.meta !== 'undefined' && (import.meta as any).env?.VITE_SUPABASE_URL) || 
-  "https://qeuflamnpaegzpsdllzt.supabase.co";
+  "https://supabase.co";
 
 export const SUPABASE_ANON_KEY = 
   (typeof process !== 'undefined' && process.env?.NEXT_PUBLIC_SUPABASE_ANON_KEY) || 
@@ -123,7 +123,9 @@ export const supabase = {
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({
                 email: primary.email,
-                username: primary.username,
+                username: primary.username || primary.display_name || primary.displayName,
+                displayName: primary.display_name || primary.displayName || primary.username,
+                display_name: primary.display_name || primary.displayName || primary.username,
                 password: primary.password || primary.master_password || primary.masterPassword,
                 ...primary,
               }),

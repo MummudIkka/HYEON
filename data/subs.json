@@ -30,7 +30,7 @@
     "securePassword": "secure0429",
     "includeDecoyPartition": true,
     "includeStandardPartition": true,
-    "createdAt": "2026-11-02T11:51:17.455Z"
+    "createdAt": "2026-11-02T14:50:29.187Z"
   },
   {
     "id": "sub-sandbox-test_recipient-1792661941737",
@@ -41,6 +41,19 @@
     "securePassword": "secure0429",
     "includeDecoyPartition": true,
     "includeStandardPartition": true,
-    "createdAt": "2026-11-02T11:51:17.455Z"
+    "createdAt": "2026-11-02T14:50:29.187Z"
+  },
+  {
+    "id": "profile-1793631039134-evhp",
+    "username": "agentenclave",
+    "displayName": "Agent Enclave",
+    "display_name": "Agent Enclave",
+    "email": "enclave.agent@gmail.com",
+    "password": "securepassword99",
+    "masterPassword": "securepassword99",
+    "securePassword": "securepassword99",
+    "normalPassword": "standard1234",
+    "duressPassword": "decoy9999",
+    "createdAt": "2026-11-02T14:50:39.134Z"
   }
 ]
