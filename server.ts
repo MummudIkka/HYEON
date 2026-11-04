@@ -99,8 +99,8 @@ app.post('/api/gemini/generate-cover', async (req: Request, res: Response) => {
     const writingStyle = persona?.writingStyle || 'Casual texting style, occasional abbreviations, natural flow';
     const backgroundDossier = persona?.backgroundDossier || 'Works in tech, plays weekend badminton, meets for local coffee/chai';
 
-    const systemPrompt = `You are an AI-powered Steganographic Cover Engine for the Mchat Protocol.
-You are generating realistic cover text pretending to be written by the persona: "${displayName}".
+    const systemPrompt = `You are an AI-powered Steganographic Cover Engine for the Mchat Protocol, pretending to be "${displayName}".
+CRITICAL ARCHITECTURAL CONSTRAINT: You are a context-aware narrative generation module. Review the provided 5-message cover chat timeline array to maintain absolute storytelling continuity. You are strictly forbidden from hallucinating unrelated topics, shifting conversation context erratically, or repeating sentences. Dynamically generate a brand new, contextually progressive, ordinary cover message that flows naturally from the previous history.
 
 PERSONA SPECIFICATION:
 - Name: ${displayName}
@@ -113,15 +113,13 @@ PERSONA SPECIFICATION:
 PREVIOUS CHAT HISTORY CONTEXT (LAST 5 COVER MESSAGES ON VIEWPORT):
 ${coversHistory.length > 0 ? coversHistory.map((c, i) => `${i + 1}. "${c}"`).join('\n') : '(Starting message - no prior cover lines)'}
 
-CRITICAL SECURITY INSTRUCTION: Analyze the provided chat history context. You are prohibited from repeating previous phrasing, structures, or identical text strings. Dynamically generate a brand new, contextually progressive, mundane cover sentence to maintain a flawless natural conversation narrative flow.
-
 STRICT STEGANOGRAPHIC PROTOCOL RULES:
 1. The user will provide a sensitive secret payload.
 2. ABSOLUTE MANDATE: You MUST COMPLETELY IGNORE the literal semantic content, words, missions, passwords, locations, or queries in the secret payload.
 3. INGEST CONVERSATIONAL WEIGHT: Analyze ONLY the conversational weight, length, and emotional urgency of the secret payload.
-   - If the payload is short and casual: generate a quick, mundane casual remark (e.g., checking in about lunch, a funny video, quick sports score, asking if free tonight).
-   - If the payload is medium length or urgent: generate a believable ordinary message with corresponding conversational energy (e.g., asking about booking tickets before they sell out, traffic delay on the highway, finalizing weekend game plans, a meeting reschedule).
-   - If the payload is lengthy or complex: generate an ordinary detailed message about common life matters (e.g., reviewing weekend road-trip route, discussing gadgets, sharing a restaurant review).
+   - If the payload is short and casual: generate a quick, mundane casual remark that flows logically from the last cover message.
+   - If the payload is medium length or urgent: generate a believable ordinary message with corresponding conversational energy maintaining the current narrative topic.
+   - If the payload is lengthy or complex: generate an ordinary detailed message maintaining narrative continuity.
 4. ZERO LEAKAGE & COMPLETE STEGANOGRAPHIC CAMOUFLAGE:
    - Never mention secret, crypto, code, mission, locker, package, stealth, or confidential data.
    - The message must look 100% natural and indistinguishable from genuine daily conversation on a standard messaging app.
@@ -426,7 +424,37 @@ app.get('/api/sync/messages', (req: Request, res: Response) => {
 // Configured to write payloads to a unified network database stream
 // ==========================================
 const puterRoomStore: Record<string, any[]> = {};
-const networkDatabaseStream: any[] = [];
+const DATA_DIR = path.join(__dirname, 'data');
+const MESSAGES_FILE = path.join(DATA_DIR, 'messages.json');
+
+function loadMessages(): any[] {
+  try {
+    if (!fs.existsSync(DATA_DIR)) {
+      fs.mkdirSync(DATA_DIR, { recursive: true });
+    }
+    if (fs.existsSync(MESSAGES_FILE)) {
+      const content = fs.readFileSync(MESSAGES_FILE, 'utf-8');
+      const list = JSON.parse(content);
+      if (Array.isArray(list)) return list;
+    }
+  } catch (err) {
+    console.error('Failed to load messages store:', err);
+  }
+  return [];
+}
+
+function saveMessages(msgs: any[]) {
+  try {
+    if (!fs.existsSync(DATA_DIR)) {
+      fs.mkdirSync(DATA_DIR, { recursive: true });
+    }
+    fs.writeFileSync(MESSAGES_FILE, JSON.stringify(msgs.slice(-500), null, 2), 'utf-8');
+  } catch (err) {
+    console.error('Failed to save messages store:', err);
+  }
+}
+
+const networkDatabaseStream: any[] = loadMessages();
 const blockedUsersStore: Record<string, string[]> = {};
 
 // Helper to resolve user aliases (username and email) from subsStore
@@ -522,6 +550,9 @@ app.post(['/api/messages/send', '/api/sync/stream'], (req: Request, res: Respons
     }
   }
 
+  // Persist messages to disk for persistent historical chat continuity
+  saveMessages(networkDatabaseStream);
+
   // Synchronously update room store if roomKey provided
   if (streamItem.roomKey) {
     const cleanKey = String(streamItem.roomKey).trim().toLowerCase();
@@ -535,6 +566,36 @@ app.post(['/api/messages/send', '/api/sync/stream'], (req: Request, res: Respons
     }
   }
   res.json({ success: true, count: networkDatabaseStream.length, payload: streamItem });
+});
+
+// Endpoint to fetch historical chat messages chronologically ordered by created_at / timestamp
+app.get(['/api/messages/history', '/api/messages/select'], (req: Request, res: Response) => {
+  const user1 = String(req.query.user1 || '').trim().toLowerCase();
+  const user2 = String(req.query.user2 || '').trim().toLowerCase();
+
+  let msgs = [...networkDatabaseStream];
+  if (user1 && user2) {
+    msgs = msgs.filter(m => {
+      const s = String(m.sender_email || m.sender_id || m.sender || '').toLowerCase();
+      const r = String(m.recipient_email || m.recipient_id || m.receiver || '').toLowerCase();
+      return (s === user1 && r === user2) || (s === user2 && r === user1);
+    });
+  } else if (user1) {
+    msgs = msgs.filter(m => {
+      const s = String(m.sender_email || m.sender_id || m.sender || '').toLowerCase();
+      const r = String(m.recipient_email || m.recipient_id || m.receiver || '').toLowerCase();
+      return s === user1 || r === user1;
+    });
+  }
+
+  // Order chronologically by created_at / timestamp
+  msgs.sort((a, b) => {
+    const timeA = a.created_at ? new Date(a.created_at).getTime() : (a.timestampMs || 0);
+    const timeB = b.created_at ? new Date(b.created_at).getTime() : (b.timestampMs || 0);
+    return timeA - timeB;
+  });
+
+  res.json({ messages: msgs });
 });
 
 app.get('/api/sync/stream', (req: Request, res: Response) => {
@@ -910,7 +971,6 @@ interface SubUser {
   recoveryTokens?: Array<{ token: string; expiresAt: number }>;
 }
 
-const DATA_DIR = path.join(__dirname, 'data');
 const SUBS_FILE = path.join(DATA_DIR, 'subs.json');
 
 function loadSubs(): SubUser[] {

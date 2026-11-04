@@ -34,7 +34,7 @@ const DEFAULT_USER_PROFILE: UserProfile = {
 
 export default function App() {
   // -------------------------------------------------------------
-  // 1. STREAMLINED AUTHENTICATION STATE (Single Workflow: Locked -> Secure)
+  // 1. STREAMLINED AUTHENTICATION STATE
   // -------------------------------------------------------------
   const [authProfile, setAuthProfile] = useState<AuthRoutingProfile>('locked');
   const [userProfile, setUserProfile] = useState<UserProfile>(() => {
@@ -75,25 +75,139 @@ export default function App() {
   const [isApiKeyModalOpen, setIsApiKeyModalOpen] = useState(false);
 
   // -------------------------------------------------------------
-  // 3. UNIVERSAL SUPABASE REALTIME SUBSCRIPTION FILTER LISTENER
-  // Deploy active global Supabase Realtime subscription filter on the channel
-  // listener to catch INSERT actions instantly where the row's recipient_email matches
-  // the active user session email, rendering new chat bubbles cross-device instantly.
+  // 3. FLAWLESS HISTORICAL MESSAGE RETRIEVAL ON ENTRY
+  // The exact second a user logs back into their profile session (even after 9+ hours),
+  // execute an asynchronous SELECT query targeting live 'messages' table:
+  // Reconstructs all past messages and threads dynamically from Supabase database.
+  // -------------------------------------------------------------
+  const loadUserHistory = useCallback(async (targetEmail?: string) => {
+    const email = (targetEmail || userProfile?.email || 'operator@gmail.com').trim().toLowerCase();
+    if (!isValidGmail(email)) return;
+
+    try {
+      const { data, error } = await supabase
+        .from('messages')
+        .select('*')
+        .or(`sender_email.eq.${email},recipient_email.eq.${email}`)
+        .order('created_at', { ascending: true });
+
+      if (!error && Array.isArray(data) && data.length > 0) {
+        const mappedMessages: SecretMessage[] = data.map((row: any) => {
+          const s = String(row.sender_email || row.sender_name || row.sender || '').trim().toLowerCase();
+          const r = String(row.recipient_email || row.recipient_id || row.receiver || '').trim().toLowerCase();
+          const isUser = s === email;
+          const coverText = row.cover_message !== undefined ? row.cover_message : (row.coverText || row.text || '');
+          const secretPayload = row.secret_payload !== undefined ? row.secret_payload : (row.truePayload || '');
+          const timestamp = row.timestamp || (row.created_at ? new Date(row.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '');
+
+          return {
+            id: String(row.id || `msg-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`),
+            chatId: row.chat_id || 'direct',
+            sender: isUser ? 'user' : 'contact',
+            senderIdentifier: s,
+            sender_email: s,
+            receiver: r,
+            recipient_email: r,
+            cover_message: coverText,
+            secret_payload: secretPayload,
+            coverText: coverText,
+            truePayload: secretPayload,
+            timestamp: timestamp || new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+            status: 'delivered',
+            urgencyLevel: secretPayload.length > 50 ? 'high' : 'medium',
+            isMasked: true,
+          };
+        });
+
+        // Set messages directly in state
+        setSecretMessages(prev => {
+          const idMap = new Map<string, SecretMessage>();
+          prev.forEach(m => { if (m.id) idMap.set(String(m.id), m); });
+          mappedMessages.forEach(m => { if (m.id) idMap.set(String(m.id), m); });
+          return Array.from(idMap.values());
+        });
+
+        // Reconstruct threads dynamically from historical database records so rows never vanish
+        setThreads(prevThreads => {
+          const threadMap = new Map<string, ChatThread>();
+          prevThreads.forEach(t => {
+            const key = (t.recipient_email || t.recipientIdentifier || '').toLowerCase();
+            if (key) threadMap.set(key, t);
+          });
+
+          mappedMessages.forEach(msg => {
+            const partnerEmail = msg.sender_email === email ? msg.recipient_email : msg.sender_email;
+            if (!partnerEmail || !isValidGmail(partnerEmail)) return;
+            const cleanPartner = partnerEmail.toLowerCase();
+            const partnerDisplayName = cleanPartner.split('@')[0];
+
+            const existing = threadMap.get(cleanPartner);
+            if (existing) {
+              threadMap.set(cleanPartner, {
+                ...existing,
+                lastMessage: msg.cover_message || msg.coverText,
+                lastTimestamp: msg.timestamp,
+              });
+            } else {
+              threadMap.set(cleanPartner, {
+                id: `chat-${cleanPartner.replace(/[^a-zA-Z0-9]/g, '_')}`,
+                contactName: partnerDisplayName,
+                masked_name: partnerDisplayName,
+                recipient_email: cleanPartner,
+                recipientIdentifier: cleanPartner,
+                sender_email: email,
+                senderIdentifier: email,
+                roleOrBio: 'Encrypted Real-Time Partner',
+                avatarSeed: cleanPartner,
+                lastMessage: msg.cover_message || msg.coverText,
+                lastTimestamp: msg.timestamp,
+                unreadCount: 0,
+                isSteganoTarget: true,
+                category: 'direct',
+                decoyMessages: [],
+                persona: {
+                  ...DEFAULT_PERSONA,
+                  displayName: partnerDisplayName,
+                },
+              });
+            }
+          });
+
+          return Array.from(threadMap.values());
+        });
+      }
+    } catch (err) {
+      console.warn('[Historical Messages Loader] Notice:', err);
+    }
+  }, [userProfile?.email]);
+
+  // Load history whenever the user unlocks or enters secure session
+  useEffect(() => {
+    if (authProfile === 'secure') {
+      loadUserHistory();
+    }
+  }, [authProfile, loadUserHistory]);
+
+  // -------------------------------------------------------------
+  // 4. GLOBAL REAL-TIME EMAIL BROADCAST LISTENERS
+  // Global real-time subscription channel using native Supabase Realtime '.channel()' framework.
+  // Monitors entire messages table globally for any incoming 'INSERT' events matching recipient_email.
+  // Appends to view dynamically without page refreshes.
   // -------------------------------------------------------------
   useEffect(() => {
+    if (authProfile !== 'secure') return;
+
     const currentUserEmail = (userProfile?.email && isValidGmail(userProfile.email) 
       ? userProfile.email 
       : 'operator@gmail.com'
     ).trim().toLowerCase();
-
-    const sanitizedEmail = currentUserEmail.replace(/[^a-zA-Z0-9]/g, '_');
 
     const handleIncomingMessageRow = (newRow: SupabaseMessagePayload) => {
       if (!newRow) return;
 
       const senderEmail = String(newRow.sender_email || newRow.sender_name || newRow.sender || '').trim().toLowerCase();
       const recipientEmail = String(newRow.recipient_email || newRow.recipient_id || newRow.receiver || '').trim().toLowerCase();
-      const senderName = String(newRow.sender_name || newRow.sender || senderEmail || 'Peer');
+      const senderName = String(newRow.sender_name || newRow.sender || senderEmail.split('@')[0] || 'Peer');
 
       // Mandate Gmail-Only: Verify incoming and sender emails end in @gmail.com
       if (!isValidGmail(recipientEmail) || !isValidGmail(senderEmail)) {
@@ -105,16 +219,14 @@ export default function App() {
 
       if (isIncomingForMe || isOutboundFromMe) {
         const partnerEmail = isIncomingForMe ? senderEmail : recipientEmail;
-        const partnerDisplayName = isIncomingForMe
-          ? (senderName && !senderName.includes('@') ? senderName : partnerEmail.split('@')[0])
-          : partnerEmail.split('@')[0];
+        const partnerDisplayName = partnerEmail.split('@')[0];
 
         const coverText = newRow.cover_message !== undefined ? newRow.cover_message : (newRow.coverText || newRow.text || '');
         const secretPayload = newRow.secret_payload !== undefined ? newRow.secret_payload : (newRow.truePayload || '');
         const timestamp = newRow.timestamp || new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-        const messageId = newRow.id || `msg-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`;
+        const messageId = String(newRow.id || `msg-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`);
 
-        // Dynamic Channel Instantiation: Ensure thread exists or auto-instantiate for new contacts
+        // Dynamic Channel Instantiation: Ensure thread exists or auto-instantiate for new/unknown contacts
         setThreads((prevThreads) => {
           const existingIdx = prevThreads.findIndex(t => 
             (t.recipient_email && t.recipient_email.toLowerCase() === partnerEmail) ||
@@ -134,7 +246,7 @@ export default function App() {
           } else {
             // Auto-create thread container dynamically on the screen
             const newThread: ChatThread = {
-              id: `chat-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+              id: `chat-${partnerEmail.replace(/[^a-zA-Z0-9]/g, '_')}`,
               contactName: partnerDisplayName || 'Partner',
               masked_name: partnerDisplayName || 'Partner',
               recipient_email: partnerEmail,
@@ -160,13 +272,13 @@ export default function App() {
 
         // Append message to secretMessages stream for instant bubble render
         setSecretMessages((prevMsgs) => {
-          if (prevMsgs.some(m => m.id === messageId)) {
+          if (prevMsgs.some(m => String(m.id) === messageId)) {
             return prevMsgs;
           }
 
           const newMsg: SecretMessage = {
             id: messageId,
-            chatId: newRow.chat_id || (threads.find(t => t.recipient_email?.toLowerCase() === partnerEmail)?.id || 'direct'),
+            chatId: newRow.chat_id || `chat-${partnerEmail.replace(/[^a-zA-Z0-9]/g, '_')}`,
             sender: isOutboundFromMe ? 'user' : 'contact',
             sender_email: senderEmail,
             recipient_email: recipientEmail,
@@ -187,9 +299,9 @@ export default function App() {
       }
     };
 
-    // Active global Supabase Realtime subscription filter on the channel listener to catch INSERT actions instantly
-    const channel = supabase
-      .channel(`realtime_${sanitizedEmail}`)
+    // Global real-time subscription channel using native Supabase Realtime '.channel()' framework
+    const globalChannel = supabase
+      .channel('global_messages_feed')
       .on(
         'postgres_changes',
         { 
@@ -198,7 +310,7 @@ export default function App() {
           table: 'messages', 
           filter: `recipient_email=eq.${currentUserEmail}` 
         },
-        (payload) => {
+        (payload: any) => {
           handleIncomingMessageRow(payload?.new as SupabaseMessagePayload);
         }
       )
@@ -210,22 +322,23 @@ export default function App() {
           table: 'messages', 
           filter: `sender_email=eq.${currentUserEmail}` 
         },
-        (payload) => {
+        (payload: any) => {
           handleIncomingMessageRow(payload?.new as SupabaseMessagePayload);
         }
       )
       .subscribe();
 
     return () => {
-      channel.unsubscribe();
+      globalChannel.unsubscribe();
     };
-  }, [userProfile, threads]);
+  }, [authProfile, userProfile?.email]);
 
   // -------------------------------------------------------------
-  // 4. AUTHENTICATION HANDLERS
+  // 5. AUTHENTICATION & SESSION HANDLERS
   // -------------------------------------------------------------
   const handleAuthenticate = () => {
     setAuthProfile('secure');
+    loadUserHistory();
   };
 
   const handleUpdateUserProfile = (updatedUser: UserProfile) => {
@@ -236,19 +349,20 @@ export default function App() {
   };
 
   const handleLockApp = useCallback(() => {
-    // Purge volatile RAM of sensitive payloads
-    const purgeResult = enclaveMemoryManager.purgeEnclaveRam(secretMessages);
+    // Purge volatile RAM of sensitive payloads without corrupting persistent database logs
+    const purgeResult = enclaveMemoryManager.purgeEnclaveRam([...secretMessages]);
     setLastPurgeInfo({
       timestamp: Date.now(),
       purgedBytes: purgeResult.purgedBytes,
     });
 
+    setSecretMessages([]);
     setSelectedChatId(null);
     setAuthProfile('locked');
   }, [secretMessages]);
 
   // -------------------------------------------------------------
-  // 5. DIRECT CONVERSATION INITIALIZATION BY VALIDATED GMAIL
+  // 6. DIRECT CONVERSATION INITIALIZATION BY VALIDATED GMAIL
   // -------------------------------------------------------------
   const handleAddContact = (contact: {
     recipientIdentifier: string;
@@ -278,7 +392,7 @@ export default function App() {
     const currentUserEmail = userProfile?.email || 'operator@gmail.com';
 
     const newThread: ChatThread = {
-      id: `chat-${Date.now()}`,
+      id: `chat-${cleanEmail.replace(/[^a-zA-Z0-9]/g, '_')}`,
       contactName: cleanName,
       masked_name: cleanName,
       recipient_email: cleanEmail,
@@ -306,7 +420,10 @@ export default function App() {
   };
 
   const handleSendSecretMessage = (newMsg: SecretMessage) => {
-    setSecretMessages(prev => [...prev, newMsg]);
+    setSecretMessages(prev => {
+      if (prev.some(m => String(m.id) === String(newMsg.id))) return prev;
+      return [...prev, newMsg];
+    });
 
     // Update active thread lastMessage snippet
     if (selectedChatId) {
@@ -323,13 +440,29 @@ export default function App() {
     }
   };
 
+  const handleLoadHistoricalMessages = useCallback((loadedMsgs: SecretMessage[]) => {
+    if (!loadedMsgs || loadedMsgs.length === 0) return;
+    setSecretMessages(prev => {
+      const idMap = new Map<string, SecretMessage>();
+      prev.forEach(m => { if (m.id) idMap.set(String(m.id), m); });
+      loadedMsgs.forEach(m => { if (m.id) idMap.set(String(m.id), m); });
+      return Array.from(idMap.values());
+    });
+  }, []);
+
   const activeThread = threads.find(t => t.id === selectedChatId) || null;
   const activeThreadMessages = activeThread 
-    ? secretMessages.filter(m => m.chatId === activeThread.id || m.recipient_email === activeThread.recipient_email)
+    ? secretMessages.filter(m => {
+        if (m.chatId && m.chatId === activeThread.id) return true;
+        const partner = (activeThread.recipient_email || activeThread.recipientIdentifier || '').toLowerCase();
+        const s = (m.sender_email || m.senderIdentifier || '').toLowerCase();
+        const r = (m.recipient_email || m.receiver || '').toLowerCase();
+        return (partner && (s === partner || r === partner));
+      })
     : [];
 
   // -------------------------------------------------------------
-  // 6. RENDER VIEWPORT: SINGLE HIGH-SECURITY WORKFLOW
+  // 7. RENDER VIEWPORT: SINGLE HIGH-SECURITY WORKFLOW
   // -------------------------------------------------------------
 
   // View 1: Initial Lockscreen / Gateway Overlay
@@ -355,6 +488,7 @@ export default function App() {
           secretMessages={activeThreadMessages}
           onBackToDashboard={() => setSelectedChatId(null)}
           onSendSecretMessage={handleSendSecretMessage}
+          onLoadHistoricalMessages={handleLoadHistoricalMessages}
           onOpenPersonaConfig={() => setIsPersonaModalOpen(true)}
           onOpenNetworkInspector={() => setIsNetworkModalOpen(true)}
           onOpenApiKeyGuide={() => setIsApiKeyModalOpen(true)}

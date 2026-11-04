@@ -1,10 +1,15 @@
 import { createClient } from '@supabase/supabase-js';
 
-// Project credentials with exact production literal fallbacks as specified
-export const SUPABASE_URL = 
-  (typeof process !== 'undefined' && process.env?.NEXT_PUBLIC_SUPABASE_URL) || 
-  (typeof import.meta !== 'undefined' && (import.meta as any).env?.VITE_SUPABASE_URL) || 
-  "https://supabase.co";
+// Project credentials with exact production literal fallbacks configured
+export const SUPABASE_URL = (() => {
+  const envUrl = 
+    (typeof process !== 'undefined' && process.env?.NEXT_PUBLIC_SUPABASE_URL) || 
+    (typeof import.meta !== 'undefined' && (import.meta as any).env?.VITE_SUPABASE_URL);
+  if (envUrl && envUrl.includes('supabase.co') && envUrl !== 'https://supabase.co') {
+    return envUrl;
+  }
+  return "https://qeuflamnpaegzpsdllzt.supabase.co";
+})();
 
 export const SUPABASE_ANON_KEY = 
   (typeof process !== 'undefined' && process.env?.NEXT_PUBLIC_SUPABASE_ANON_KEY) || 
@@ -96,10 +101,10 @@ if (typeof window !== 'undefined') {
 
 /**
  * Universal Supabase Client Wrapper
- * Exposes the exact API contract:
+ * Exposes strict write-through insert, chainable select, and global real-time channels:
  * - await supabase.from('profiles').insert([{ email, username, password }]);
- * - await supabase.from('messages').insert([{ sender_name, cover_message, secret_payload }]);
- * - supabase.channel('public_room').on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages' }, (payload) => { ... }).subscribe();
+ * - await supabase.from('messages').insert([{ sender_email, recipient_email, cover_message, secret_payload }]);
+ * - supabase.channel('global_messages').on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages', filter: `recipient_email=eq.${currentUserEmail}` }, (payload) => { ... }).subscribe();
  */
 export const supabase = {
   from(tableName: string) {
@@ -108,15 +113,13 @@ export const supabase = {
         const rowList = Array.isArray(rows) ? rows : [rows];
         const primary = rowList[0];
 
-        // 1. Handling 'profiles' table inserts (Account Creation / Onboarding Security Gate)
+        // 1. Handling 'profiles' table inserts
         if (tableName === 'profiles') {
-          // Dispatch to native Supabase client (asynchronously)
           Promise.resolve(nativeSupabase.from('profiles').insert(rowList))
             .catch((err: any) => {
-              console.warn('[Supabase Profiles Insert] Native insert notice:', err?.message || err);
+              console.warn('[Supabase Profiles Insert] Notice:', err?.message || err);
             });
 
-          // Execute backend profile registration with duplicate prevention
           try {
             const res = await fetch('/api/profiles/register', {
               method: 'POST',
@@ -142,31 +145,44 @@ export const supabase = {
           }
         }
 
-        // 2. Handling 'messages' table inserts
+        // 2. Handling 'messages' table inserts: Immediate Strict Write-Through
+        const senderEmail = String(primary.sender_email || primary.sender_name || '').trim().toLowerCase();
+        const recipientEmail = String(primary.recipient_email || primary.receiver || '').trim().toLowerCase();
+        const coverMessage = primary.cover_message !== undefined ? primary.cover_message : (primary.coverText || '');
+        const secretPayload = primary.secret_payload !== undefined ? primary.secret_payload : (primary.truePayload || '');
+
         const record: SupabaseMessagePayload = {
           ...primary,
           id: primary.id || `msg-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
-          sender_name: primary.sender_name || primary.sender_email || 'Anonymous',
-          sender_email: primary.sender_email || primary.sender_name,
-          recipient_email: primary.recipient_email || primary.receiver,
-          cover_message: primary.cover_message !== undefined ? primary.cover_message : (primary.coverText || ''),
-          secret_payload: primary.secret_payload !== undefined ? primary.secret_payload : (primary.truePayload || ''),
+          sender_name: senderEmail.split('@')[0] || primary.sender_name || 'Anonymous',
+          sender_email: senderEmail,
+          recipient_email: recipientEmail,
+          cover_message: coverMessage,
+          secret_payload: secretPayload,
           created_at: primary.created_at || new Date().toISOString(),
           timestamp: primary.timestamp || new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
         };
 
-        // Dispatch through native Supabase client (asynchronously without blocking)
-        Promise.resolve(nativeSupabase.from(tableName).insert(rowList))
-          .catch((err: any) => {
-            console.warn('[Supabase Direct Insert] Notice:', err?.message || err);
-          });
+        // Dispatch through native Supabase client with schema compatibility
+        // Live database relation has: sender_name, cover_message, secret_payload
+        Promise.resolve(
+          nativeSupabase.from('messages').insert([{
+            sender_name: record.sender_email || record.sender_name || 'Anonymous',
+            cover_message: record.cover_message,
+            secret_payload: record.secret_payload,
+          }])
+        ).catch((err: any) => {
+          console.warn('[Supabase Direct Insert] Notice:', err?.message || err);
+        });
 
-        // Transmit to serverless message endpoint for cross-device relay & storage
+        // Transmit to serverless message endpoint for cross-device disk persistence & relay
         fetch('/api/messages/send', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(record),
-        }).catch(() => {});
+        }).catch((err) => {
+          console.warn('[Supabase Relay] Notice:', err);
+        });
 
         // Immediately trigger local & cross-tab real-time subscribers
         broadcastMessageLocally(record);
@@ -175,43 +191,130 @@ export const supabase = {
       },
 
       select(columns?: string) {
-        return {
-          async then(resolve: any) {
-            if (tableName === 'profiles') {
-              try {
-                const res = await fetch('/api/subs/list');
-                if (res.ok) {
-                  const json = await res.json();
-                  return resolve({ data: json.users || [], error: null });
-                }
-              } catch {}
-              return resolve({ data: [], error: null });
-            }
+        let orFilter: string | null = null;
+        const eqFilters: { col: string; val: any }[] = [];
+        let orderCol: string | null = null;
+        let ascending = true;
 
+        const executeQuery = async () => {
+          if (tableName === 'profiles') {
             try {
-              const res = await fetch('/api/sync/stream');
+              const res = await fetch('/api/subs/list');
               if (res.ok) {
                 const json = await res.json();
-                return resolve({ data: json.messages || [], error: null });
+                return { data: json.users || [], error: null };
               }
             } catch {}
-            return resolve({ data: [], error: null });
-          },
-          eq(column: string, value: any) {
-            return {
-              async then(resolve: any) {
-                try {
-                  const res = await fetch(`/api/sync/stream?${column}=${encodeURIComponent(value)}`);
-                  if (res.ok) {
-                    const json = await res.json();
-                    return resolve({ data: json.messages || [], error: null });
-                  }
-                } catch {}
-                return resolve({ data: [], error: null });
+            return { data: [], error: null };
+          }
+
+          // Parse target user emails from query filter criteria
+          let user1 = '';
+          let user2 = '';
+          if (orFilter) {
+            const matches = orFilter.match(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g);
+            if (matches && matches.length >= 2) {
+              user1 = matches[0].toLowerCase();
+              user2 = matches[1].toLowerCase();
+            } else if (matches && matches.length === 1) {
+              user1 = matches[0].toLowerCase();
+            }
+          }
+          for (const eq of eqFilters) {
+            if (eq.col.includes('sender') || eq.col.includes('user1')) user1 = String(eq.val).toLowerCase();
+            if (eq.col.includes('recipient') || eq.col.includes('user2')) user2 = String(eq.val).toLowerCase();
+          }
+
+          let messagesList: any[] = [];
+
+          // 1. Fetch from live native Supabase client
+          try {
+            const { data, error } = await nativeSupabase
+              .from('messages')
+              .select('*')
+              .order('created_at', { ascending: true });
+
+            if (!error && data && Array.isArray(data) && data.length > 0) {
+              messagesList = data.map((d: any) => ({
+                id: String(d.id),
+                sender_email: d.sender_name?.includes('@') ? d.sender_name : `${d.sender_name}@gmail.com`,
+                sender_name: d.sender_name,
+                cover_message: d.cover_message,
+                secret_payload: d.secret_payload,
+                created_at: d.created_at,
+                timestamp: d.created_at ? new Date(d.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '',
+              }));
+            }
+          } catch (err) {
+            // Silently fall back to persistent backend query
+          }
+
+          // 2. Fetch from persistent backend history endpoint (persisted on disk)
+          try {
+            const queryParams = new URLSearchParams();
+            if (user1) queryParams.set('user1', user1);
+            if (user2) queryParams.set('user2', user2);
+            const historyUrl = `/api/messages/history?${queryParams.toString()}`;
+            const res = await fetch(historyUrl);
+            if (res.ok) {
+              const json = await res.json();
+              if (json.messages && Array.isArray(json.messages)) {
+                const idMap = new Map<string, any>();
+                // Prioritize backend records containing recipient_email
+                json.messages.forEach((m: any) => { if (m.id) idMap.set(String(m.id), m); });
+                messagesList.forEach(m => {
+                  if (m.id && !idMap.has(String(m.id))) idMap.set(String(m.id), m);
+                });
+                messagesList = Array.from(idMap.values());
               }
-            };
+            }
+          } catch {}
+
+          // 3. Filter strictly by communication link if user1/user2 provided
+          if (user1 && user2) {
+            messagesList = messagesList.filter(m => {
+              const s = String(m.sender_email || m.sender_name || '').toLowerCase();
+              const r = String(m.recipient_email || '').toLowerCase();
+              return (s === user1 && r === user2) || (s === user2 && r === user1);
+            });
+          } else if (user1) {
+            messagesList = messagesList.filter(m => {
+              const s = String(m.sender_email || m.sender_name || '').toLowerCase();
+              const r = String(m.recipient_email || '').toLowerCase();
+              return s === user1 || r === user1;
+            });
+          }
+
+          // Sort chronologically by created_at / timestamp
+          messagesList.sort((a, b) => {
+            const timeA = a.created_at ? new Date(a.created_at).getTime() : (a.timestampMs || 0);
+            const timeB = b.created_at ? new Date(b.created_at).getTime() : (b.timestampMs || 0);
+            return ascending ? timeA - timeB : timeB - timeA;
+          });
+
+          return { data: messagesList, error: null };
+        };
+
+        const builder: any = {
+          or(filter: string) {
+            orFilter = filter;
+            return builder;
+          },
+          eq(col: string, val: any) {
+            eqFilters.push({ col, val });
+            return builder;
+          },
+          order(col: string, opts?: { ascending?: boolean }) {
+            orderCol = col;
+            ascending = opts?.ascending !== false;
+            return builder;
+          },
+          then(resolve: any, reject?: any) {
+            return executeQuery().then(resolve, reject);
           }
         };
+
+        return builder;
       }
     };
   },
@@ -259,7 +362,7 @@ export const supabase = {
           } catch {}
         }
 
-        // Fast server polling sync loop to catch inbound messages from other devices/browsers
+        // Fast server polling sync loop to catch inbound messages from other devices/browsers in real time
         let pollTimer: NodeJS.Timeout | null = null;
         if (typeof window !== 'undefined') {
           const pollStream = async () => {
