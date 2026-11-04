@@ -19,7 +19,7 @@ import { ChatRoom } from './components/ChatRoom';
 import { PersonaConfigModal } from './components/PersonaConfigModal';
 import { NetworkInspectorModal } from './components/NetworkInspectorModal';
 import { ApiKeyModal } from './components/ApiKeyModal';
-import { supabase, SupabaseMessagePayload } from './services/supabaseClient';
+import { supabase, SupabaseMessagePayload, verifyUserSession } from './services/supabaseClient';
 import { enclaveMemoryManager } from './utils/enclaveMemoryManager';
 import { isValidGmail } from './utils/validation';
 
@@ -34,7 +34,9 @@ const DEFAULT_USER_PROFILE: UserProfile = {
 
 export default function App() {
   // -------------------------------------------------------------
-  // 1. STREAMLINED AUTHENTICATION STATE
+  // 1. INITIALIZATION & SESSION SYNC
+  // On load, verify the authenticated user session before fetching data.
+  // Falls back gracefully if session is stale, prompting for re-authentication.
   // -------------------------------------------------------------
   const [authProfile, setAuthProfile] = useState<AuthRoutingProfile>('locked');
   const [userProfile, setUserProfile] = useState<UserProfile>(() => {
@@ -54,7 +56,7 @@ export default function App() {
   });
 
   // -------------------------------------------------------------
-  // 2. ENCRYPTED CHAT CHAMBER & THREADS DATA
+  // 2. ENCRYPTED CHAT CHAMBER & THREADS DATA (TRIMMED 20-ITEM WINDOW)
   // -------------------------------------------------------------
   const [threads, setThreads] = useState<ChatThread[]>(INITIAL_CHAT_THREADS);
   const [selectedChatId, setSelectedChatId] = useState<string | null>(null);
@@ -75,29 +77,30 @@ export default function App() {
   const [isApiKeyModalOpen, setIsApiKeyModalOpen] = useState(false);
 
   // -------------------------------------------------------------
-  // 3. FLAWLESS HISTORICAL MESSAGE RETRIEVAL ON ENTRY
-  // The exact second a user logs back into their profile session (even after 9+ hours),
-  // execute an asynchronous SELECT query targeting live 'messages' table:
-  // Reconstructs all past messages and threads dynamically from Supabase database.
+  // 2. LIGHTWEIGHT DATA FETCHING (FIX TAB LAG/HANG)
+  // When loading chatrooms or messages, completely avoid fetching the entire history.
+  // Use .order('created_at', { ascending: false }) and .range(0, 19) to pull only the 20 most recent items.
   // -------------------------------------------------------------
   const loadUserHistory = useCallback(async (targetEmail?: string) => {
     const email = (targetEmail || userProfile?.email || 'operator@gmail.com').trim().toLowerCase();
     if (!isValidGmail(email)) return;
 
     try {
+      // Pull only the 20 most recent messages to prevent tab freezing
       const { data, error } = await supabase
         .from('messages')
         .select('*')
         .or(`sender_email.eq.${email},recipient_email.eq.${email}`)
-        .order('created_at', { ascending: true });
+        .order('created_at', { ascending: false })
+        .range(0, 19);
 
       if (!error && Array.isArray(data) && data.length > 0) {
         const mappedMessages: SecretMessage[] = data.map((row: any) => {
           const s = String(row.sender_email || row.sender_name || row.sender || '').trim().toLowerCase();
           const r = String(row.recipient_email || row.recipient_id || row.receiver || '').trim().toLowerCase();
           const isUser = s === email;
-          const coverText = row.cover_message !== undefined ? row.cover_message : (row.coverText || row.text || '');
-          const secretPayload = row.secret_payload !== undefined ? row.secret_payload : (row.truePayload || '');
+          const decoyText = String(row.decoy_message !== undefined ? row.decoy_message : (row.cover_message !== undefined ? row.cover_message : (row.coverText || row.text || ''))).trim();
+          const secretText = String(row.secret_message !== undefined ? row.secret_message : (row.secret_payload !== undefined ? row.secret_payload : (row.truePayload || ''))).trim();
           const timestamp = row.timestamp || (row.created_at ? new Date(row.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '');
 
           return {
@@ -108,26 +111,25 @@ export default function App() {
             sender_email: s,
             receiver: r,
             recipient_email: r,
-            cover_message: coverText,
-            secret_payload: secretPayload,
-            coverText: coverText,
-            truePayload: secretPayload,
+            decoy_message: decoyText,
+            secret_message: secretText,
+            cover_message: decoyText,
+            secret_payload: secretText,
+            coverText: decoyText,
+            truePayload: secretText,
             timestamp: timestamp || new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
             status: 'delivered',
-            urgencyLevel: secretPayload.length > 50 ? 'high' : 'medium',
+            urgencyLevel: secretText.length > 50 ? 'high' : 'medium',
             isMasked: true,
           };
         });
 
-        // Set messages directly in state
-        setSecretMessages(prev => {
-          const idMap = new Map<string, SecretMessage>();
-          prev.forEach(m => { if (m.id) idMap.set(String(m.id), m); });
-          mappedMessages.forEach(m => { if (m.id) idMap.set(String(m.id), m); });
-          return Array.from(idMap.values());
-        });
+        // Store trimmed 20-item window in active component state
+        const chronologicalWindow = mappedMessages.reverse();
 
-        // Reconstruct threads dynamically from historical database records so rows never vanish
+        setSecretMessages(chronologicalWindow);
+
+        // Reconstruct threads dynamically from recent database records so conversations never vanish
         setThreads(prevThreads => {
           const threadMap = new Map<string, ChatThread>();
           prevThreads.forEach(t => {
@@ -135,7 +137,7 @@ export default function App() {
             if (key) threadMap.set(key, t);
           });
 
-          mappedMessages.forEach(msg => {
+          chronologicalWindow.forEach(msg => {
             const partnerEmail = msg.sender_email === email ? msg.recipient_email : msg.sender_email;
             if (!partnerEmail || !isValidGmail(partnerEmail)) return;
             const cleanPartner = partnerEmail.toLowerCase();
@@ -145,7 +147,7 @@ export default function App() {
             if (existing) {
               threadMap.set(cleanPartner, {
                 ...existing,
-                lastMessage: msg.cover_message || msg.coverText,
+                lastMessage: msg.decoy_message || msg.cover_message || msg.coverText,
                 lastTimestamp: msg.timestamp,
               });
             } else {
@@ -159,7 +161,7 @@ export default function App() {
                 senderIdentifier: email,
                 roleOrBio: 'Encrypted Real-Time Partner',
                 avatarSeed: cleanPartner,
-                lastMessage: msg.cover_message || msg.coverText,
+                lastMessage: msg.decoy_message || msg.cover_message || msg.coverText,
                 lastTimestamp: msg.timestamp,
                 unreadCount: 0,
                 isSteganoTarget: true,
@@ -181,18 +183,27 @@ export default function App() {
     }
   }, [userProfile?.email]);
 
-  // Load history whenever the user unlocks or enters secure session
+  // Session verification on mount & authentication
   useEffect(() => {
+    const verifyAndSync = async () => {
+      const sessionResult = await verifyUserSession();
+      if (!sessionResult.valid) {
+        console.warn('[Session Sync] Stale session, prompting re-authentication:', sessionResult.error);
+        setAuthProfile('locked');
+      } else {
+        loadUserHistory(sessionResult.email);
+      }
+    };
+
     if (authProfile === 'secure') {
-      loadUserHistory();
+      verifyAndSync();
     }
   }, [authProfile, loadUserHistory]);
 
   // -------------------------------------------------------------
-  // 4. GLOBAL REAL-TIME EMAIL BROADCAST LISTENERS
-  // Global real-time subscription channel using native Supabase Realtime '.channel()' framework.
-  // Monitors entire messages table globally for any incoming 'INSERT' events matching recipient_email.
-  // Appends to view dynamically without page refreshes.
+  // 4. ROBUST REAL-TIME BROADCAST SUBSCRIPTION
+  // Listen to changes using .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages' }, ...)
+  // Merges incoming rows cleanly without mutating local array state.
   // -------------------------------------------------------------
   useEffect(() => {
     if (authProfile !== 'secure') return;
@@ -209,7 +220,7 @@ export default function App() {
       const recipientEmail = String(newRow.recipient_email || newRow.recipient_id || newRow.receiver || '').trim().toLowerCase();
       const senderName = String(newRow.sender_name || newRow.sender || senderEmail.split('@')[0] || 'Peer');
 
-      // Mandate Gmail-Only: Verify incoming and sender emails end in @gmail.com
+      // Mandate Gmail-Only
       if (!isValidGmail(recipientEmail) || !isValidGmail(senderEmail)) {
         return;
       }
@@ -221,12 +232,12 @@ export default function App() {
         const partnerEmail = isIncomingForMe ? senderEmail : recipientEmail;
         const partnerDisplayName = partnerEmail.split('@')[0];
 
-        const coverText = newRow.cover_message !== undefined ? newRow.cover_message : (newRow.coverText || newRow.text || '');
-        const secretPayload = newRow.secret_payload !== undefined ? newRow.secret_payload : (newRow.truePayload || '');
+        const decoyText = String(newRow.decoy_message !== undefined ? newRow.decoy_message : (newRow.cover_message !== undefined ? newRow.cover_message : (newRow.coverText || newRow.text || ''))).trim();
+        const secretText = String(newRow.secret_message !== undefined ? newRow.secret_message : (newRow.secret_payload !== undefined ? newRow.secret_payload : (newRow.truePayload || ''))).trim();
         const timestamp = newRow.timestamp || new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
         const messageId = String(newRow.id || `msg-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`);
 
-        // Dynamic Channel Instantiation: Ensure thread exists or auto-instantiate for new/unknown contacts
+        // Dynamically instantiate or update chat thread container
         setThreads((prevThreads) => {
           const existingIdx = prevThreads.findIndex(t => 
             (t.recipient_email && t.recipient_email.toLowerCase() === partnerEmail) ||
@@ -238,13 +249,12 @@ export default function App() {
             const updated = [...prevThreads];
             updated[existingIdx] = {
               ...updated[existingIdx],
-              lastMessage: coverText,
+              lastMessage: decoyText,
               lastTimestamp: timestamp,
               unreadCount: isIncomingForMe ? updated[existingIdx].unreadCount + 1 : updated[existingIdx].unreadCount,
             };
             return updated;
           } else {
-            // Auto-create thread container dynamically on the screen
             const newThread: ChatThread = {
               id: `chat-${partnerEmail.replace(/[^a-zA-Z0-9]/g, '_')}`,
               contactName: partnerDisplayName || 'Partner',
@@ -255,7 +265,7 @@ export default function App() {
               senderIdentifier: currentUserEmail,
               roleOrBio: 'Encrypted Real-Time Partner',
               avatarSeed: partnerEmail,
-              lastMessage: coverText,
+              lastMessage: decoyText,
               lastTimestamp: timestamp,
               unreadCount: isIncomingForMe ? 1 : 0,
               isSteganoTarget: true,
@@ -270,7 +280,7 @@ export default function App() {
           }
         });
 
-        // Append message to secretMessages stream for instant bubble render
+        // Append to 20-item window state cleanly without mutation
         setSecretMessages((prevMsgs) => {
           if (prevMsgs.some(m => String(m.id) === messageId)) {
             return prevMsgs;
@@ -284,22 +294,25 @@ export default function App() {
             recipient_email: recipientEmail,
             senderIdentifier: senderEmail,
             receiver: recipientEmail,
-            cover_message: coverText,
-            secret_payload: secretPayload,
-            coverText: coverText,
-            truePayload: secretPayload,
+            decoy_message: decoyText,
+            secret_message: secretText,
+            cover_message: decoyText,
+            secret_payload: secretText,
+            coverText: decoyText,
+            truePayload: secretText,
             timestamp: timestamp,
             status: 'delivered',
-            urgencyLevel: secretPayload.length > 50 ? 'high' : 'medium',
+            urgencyLevel: secretText.length > 50 ? 'high' : 'medium',
             isMasked: true,
           };
 
-          return [...prevMsgs, newMsg];
+          const updated = [...prevMsgs, newMsg];
+          return updated.slice(-20); // Strict 20 items ceiling
         });
       }
     };
 
-    // Global real-time subscription channel using native Supabase Realtime '.channel()' framework
+    // Global real-time subscription channel
     const globalChannel = supabase
       .channel('global_messages_feed')
       .on(
@@ -349,7 +362,7 @@ export default function App() {
   };
 
   const handleLockApp = useCallback(() => {
-    // Purge volatile RAM of sensitive payloads without corrupting persistent database logs
+    // Purge volatile RAM of sensitive payloads
     const purgeResult = enclaveMemoryManager.purgeEnclaveRam([...secretMessages]);
     setLastPurgeInfo({
       timestamp: Date.now(),
@@ -422,7 +435,8 @@ export default function App() {
   const handleSendSecretMessage = (newMsg: SecretMessage) => {
     setSecretMessages(prev => {
       if (prev.some(m => String(m.id) === String(newMsg.id))) return prev;
-      return [...prev, newMsg];
+      const updated = [...prev, newMsg];
+      return updated.slice(-20);
     });
 
     // Update active thread lastMessage snippet
@@ -431,7 +445,7 @@ export default function App() {
         if (t.id === selectedChatId) {
           return {
             ...t,
-            lastMessage: newMsg.cover_message || newMsg.coverText,
+            lastMessage: newMsg.decoy_message || newMsg.cover_message || newMsg.coverText,
             lastTimestamp: newMsg.timestamp,
           };
         }
@@ -446,7 +460,8 @@ export default function App() {
       const idMap = new Map<string, SecretMessage>();
       prev.forEach(m => { if (m.id) idMap.set(String(m.id), m); });
       loadedMsgs.forEach(m => { if (m.id) idMap.set(String(m.id), m); });
-      return Array.from(idMap.values());
+      const combined = Array.from(idMap.values());
+      return combined.slice(-20); // Strict 20 items ceiling
     });
   }, []);
 
@@ -458,11 +473,11 @@ export default function App() {
         const s = (m.sender_email || m.senderIdentifier || '').toLowerCase();
         const r = (m.recipient_email || m.receiver || '').toLowerCase();
         return (partner && (s === partner || r === partner));
-      })
+      }).slice(-20)
     : [];
 
   // -------------------------------------------------------------
-  // 7. RENDER VIEWPORT: SINGLE HIGH-SECURITY WORKFLOW
+  // 7. RENDER VIEWPORT: MOBILE & DESKTOP RESPONSIVE
   // -------------------------------------------------------------
 
   // View 1: Initial Lockscreen / Gateway Overlay
@@ -479,7 +494,7 @@ export default function App() {
 
   // View 2: Streamlined Direct Secure Chat Window
   return (
-    <div className="h-screen w-screen bg-[#07090e] text-slate-100 flex flex-col overflow-hidden font-sans select-none">
+    <div className="h-[100dvh] w-screen bg-[#07090e] text-slate-100 flex flex-col overflow-hidden font-sans select-none overscroll-none">
       {activeThread ? (
         <ChatRoom
           thread={activeThread}

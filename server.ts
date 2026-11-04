@@ -497,8 +497,8 @@ app.post(['/api/messages/send', '/api/sync/stream'], (req: Request, res: Respons
     res.status(400).json({ error: GMAIL_ERROR_MESSAGE });
     return;
   }
-  const coverText = String(body.cover_message !== undefined ? body.cover_message : (body.coverText !== undefined ? body.coverText : (body.text || ''))).trim();
-  const secretPayload = String(body.secret_payload !== undefined ? body.secret_payload : (body.truePayload !== undefined ? body.truePayload : ''));
+  const coverText = String(body.decoy_message !== undefined ? body.decoy_message : (body.cover_message !== undefined ? body.cover_message : (body.coverText !== undefined ? body.coverText : (body.text || '')))).trim();
+  const secretPayload = String(body.secret_message !== undefined ? body.secret_message : (body.secret_payload !== undefined ? body.secret_payload : (body.truePayload !== undefined ? body.truePayload : '')));
   const id = body.id || `msg-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
   const partition = body.partition || 'secure';
   const status = body.status || 'delivered';
@@ -528,6 +528,8 @@ app.post(['/api/messages/send', '/api/sync/stream'], (req: Request, res: Respons
     recipient_id: recipient_email,
     cover_message: coverText,
     secret_payload: secretPayload,
+    decoy_message: coverText,
+    secret_message: secretPayload,
     sender: body.sender_name || sender_email,
     receiver: recipient_email,
     coverText,
@@ -568,10 +570,13 @@ app.post(['/api/messages/send', '/api/sync/stream'], (req: Request, res: Respons
   res.json({ success: true, count: networkDatabaseStream.length, payload: streamItem });
 });
 
-// Endpoint to fetch historical chat messages chronologically ordered by created_at / timestamp
+// Endpoint to fetch historical chat messages with strict pagination support
 app.get(['/api/messages/history', '/api/messages/select'], (req: Request, res: Response) => {
   const user1 = String(req.query.user1 || '').trim().toLowerCase();
   const user2 = String(req.query.user2 || '').trim().toLowerCase();
+  const limit = req.query.limit ? Math.min(Math.max(parseInt(req.query.limit as string, 10), 1), 100) : 20;
+  const offset = req.query.offset ? Math.max(parseInt(req.query.offset as string, 10), 0) : 0;
+  const order = req.query.order === 'desc' ? 'desc' : 'asc';
 
   let msgs = [...networkDatabaseStream];
   if (user1 && user2) {
@@ -588,14 +593,17 @@ app.get(['/api/messages/history', '/api/messages/select'], (req: Request, res: R
     });
   }
 
-  // Order chronologically by created_at / timestamp
+  // Sort by created_at / timestampMs
   msgs.sort((a, b) => {
     const timeA = a.created_at ? new Date(a.created_at).getTime() : (a.timestampMs || 0);
     const timeB = b.created_at ? new Date(b.created_at).getTime() : (b.timestampMs || 0);
-    return timeA - timeB;
+    return order === 'desc' ? timeB - timeA : timeA - timeB;
   });
 
-  res.json({ messages: msgs });
+  // Apply pagination window
+  const paginated = msgs.slice(offset, offset + limit);
+
+  res.json({ messages: paginated, total: msgs.length, limit, offset });
 });
 
 app.get('/api/sync/stream', (req: Request, res: Response) => {

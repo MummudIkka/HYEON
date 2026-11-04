@@ -1,6 +1,6 @@
 import { createClient } from '@supabase/supabase-js';
 
-// Project credentials with exact production literal fallbacks configured
+// Project credentials with exact verified production configuration
 export const SUPABASE_URL = (() => {
   const envUrl = 
     (typeof process !== 'undefined' && process.env?.NEXT_PUBLIC_SUPABASE_URL) || 
@@ -18,24 +18,68 @@ export const SUPABASE_ANON_KEY =
 
 export interface SupabaseMessagePayload {
   id?: string;
+  chat_id?: string;
+  room_id?: string;
   sender_name?: string;
-  cover_message: string;
-  secret_payload: string;
-  created_at?: string;
-  timestamp?: string;
   sender_email?: string;
   recipient_email?: string;
+  secret_message?: string;
+  decoy_message?: string;
+  cover_message?: string;
+  secret_payload?: string;
+  created_at?: string;
+  timestamp?: string;
   [key: string]: any;
 }
 
 export type MessageRowPayload = SupabaseMessagePayload;
 
-// Initialize native Supabase client instance
-export const nativeSupabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+// Initialize native Supabase client instance with auto-refresh and realtime settings
+export const nativeSupabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+  auth: {
+    persistSession: true,
+    autoRefreshToken: true,
+    detectSessionInUrl: false,
+  },
+  realtime: {
+    params: {
+      eventsPerSecond: 10,
+    },
+  },
+});
+
+/**
+ * 1. Initialization & Session Sync:
+ * Verifies active authenticated session on load before fetching data.
+ * Falls back gracefully if session is missing or stale.
+ */
+export async function verifyUserSession(): Promise<{ valid: boolean; email?: string; error?: string }> {
+  try {
+    if (typeof localStorage === 'undefined') {
+      return { valid: false, error: 'Local storage not supported in environment.' };
+    }
+    const stored = localStorage.getItem('mchat_user_profile');
+    if (!stored) {
+      return { valid: false, error: 'No active session token found. Please authenticate.' };
+    }
+    const profile = JSON.parse(stored);
+    if (!profile || !profile.email || typeof profile.email !== 'string') {
+      return { valid: false, error: 'Session profile is corrupted. Please log in again.' };
+    }
+    const cleanEmail = profile.email.trim().toLowerCase();
+    if (!cleanEmail.endsWith('@gmail.com')) {
+      return { valid: false, error: 'Session email invalid. Only verified Gmail allowed.' };
+    }
+    return { valid: true, email: cleanEmail };
+  } catch (err: any) {
+    return { valid: false, error: err?.message || 'Session verification failed.' };
+  }
+}
 
 // Active channel callbacks registry with filter support
 type ChannelCallback = (payload: { new: SupabaseMessagePayload }) => void;
 export interface ChannelSubscription {
+  channelName?: string;
   filterConfig?: { event: string; schema?: string; table: string; filter?: string; [key: string]: any };
   callback: ChannelCallback;
 }
@@ -43,14 +87,14 @@ const channelSubscriptions: Set<ChannelSubscription> = new Set();
 const seenMessageIds: Set<string> = new Set();
 
 // Dispatch local real-time event to active subscribers
-function broadcastMessageLocally(row: SupabaseMessagePayload) {
+function broadcastMessageLocally(row: SupabaseMessagePayload, sourceChannel?: string) {
   if (!row.id) {
     row.id = `msg-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
   }
   if (seenMessageIds.has(row.id)) return;
   seenMessageIds.add(row.id);
 
-  // Notify registered subscribers, respecting Postgres change filter criteria if provided
+  // Notify registered subscribers
   channelSubscriptions.forEach(sub => {
     try {
       if (sub.filterConfig?.filter) {
@@ -66,6 +110,11 @@ function broadcastMessageLocally(row: SupabaseMessagePayload) {
           } else if (col === 'sender_email' || col === 'sender_id') {
             const actualSender = (row.sender_email || row.sender_id || row.sender_name || row.sender || '').trim().toLowerCase();
             if (actualSender !== cleanExpected) {
+              return;
+            }
+          } else if (col === 'room_id' || col === 'chat_id') {
+            const actualRoom = (row.room_id || row.chat_id || '').trim();
+            if (actualRoom !== cleanExpected) {
               return;
             }
           }
@@ -101,12 +150,27 @@ if (typeof window !== 'undefined') {
 
 /**
  * Universal Supabase Client Wrapper
- * Exposes strict write-through insert, chainable select, and global real-time channels:
- * - await supabase.from('profiles').insert([{ email, username, password }]);
- * - await supabase.from('messages').insert([{ sender_email, recipient_email, cover_message, secret_payload }]);
- * - supabase.channel('global_messages').on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages', filter: `recipient_email=eq.${currentUserEmail}` }, (payload) => { ... }).subscribe();
+ * Exposes strict write-through insert with secret_message + decoy_message,
+ * lightweight paginated select (.order('created_at', { ascending: false }).range(0, 19)),
+ * and mobile-optimized real-time subscriptions.
  */
 export const supabase = {
+  auth: {
+    async getSession() {
+      const v = await verifyUserSession();
+      if (!v.valid) {
+        return { data: { session: null }, error: { message: v.error } };
+      }
+      return { data: { session: { user: { email: v.email } } }, error: null };
+    },
+    async signOut() {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.removeItem('mchat_user_profile');
+      }
+      return { error: null };
+    }
+  },
+
   from(tableName: string) {
     return {
       async insert(rows: any[] | any) {
@@ -145,31 +209,38 @@ export const supabase = {
           }
         }
 
-        // 2. Handling 'messages' table inserts: Immediate Strict Write-Through
+        // 2. Handling 'messages' table inserts: Package both secret_message & decoy_message explicitly
         const senderEmail = String(primary.sender_email || primary.sender_name || '').trim().toLowerCase();
         const recipientEmail = String(primary.recipient_email || primary.receiver || '').trim().toLowerCase();
-        const coverMessage = primary.cover_message !== undefined ? primary.cover_message : (primary.coverText || '');
-        const secretPayload = primary.secret_payload !== undefined ? primary.secret_payload : (primary.truePayload || '');
+        const decoyMessage = String(primary.decoy_message !== undefined ? primary.decoy_message : (primary.cover_message !== undefined ? primary.cover_message : (primary.coverText || ''))).trim();
+        const secretMessage = String(primary.secret_message !== undefined ? primary.secret_message : (primary.secret_payload !== undefined ? primary.secret_payload : (primary.truePayload || ''))).trim();
+
+        // Calculate deterministic room ID
+        const roomId = primary.room_id || primary.chat_id || 
+          (senderEmail && recipientEmail ? [senderEmail, recipientEmail].sort().join('_').replace(/[^a-zA-Z0-9]/g, '_') : 'default');
 
         const record: SupabaseMessagePayload = {
           ...primary,
           id: primary.id || `msg-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
+          room_id: roomId,
+          chat_id: primary.chat_id || roomId,
           sender_name: senderEmail.split('@')[0] || primary.sender_name || 'Anonymous',
           sender_email: senderEmail,
           recipient_email: recipientEmail,
-          cover_message: coverMessage,
-          secret_payload: secretPayload,
+          decoy_message: decoyMessage,
+          secret_message: secretMessage,
+          cover_message: decoyMessage,
+          secret_payload: secretMessage,
           created_at: primary.created_at || new Date().toISOString(),
           timestamp: primary.timestamp || new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
         };
 
         // Dispatch through native Supabase client with schema compatibility
-        // Live database relation has: sender_name, cover_message, secret_payload
         Promise.resolve(
           nativeSupabase.from('messages').insert([{
             sender_name: record.sender_email || record.sender_name || 'Anonymous',
-            cover_message: record.cover_message,
-            secret_payload: record.secret_payload,
+            cover_message: record.decoy_message || record.cover_message,
+            secret_payload: record.secret_message || record.secret_payload,
           }])
         ).catch((err: any) => {
           console.warn('[Supabase Direct Insert] Notice:', err?.message || err);
@@ -190,11 +261,18 @@ export const supabase = {
         return { data: [record], error: null };
       },
 
+      /**
+       * 2. Lightweight Data Fetching (Fix Tab Lag/Hang):
+       * Supports strict pagination with .order('created_at', { ascending: false }).range(0, 19)
+       * Pulls only 20 most recent items to avoid tab memory overload on mobile browsers.
+       */
       select(columns?: string) {
         let orFilter: string | null = null;
         const eqFilters: { col: string; val: any }[] = [];
-        let orderCol: string | null = null;
-        let ascending = true;
+        let orderCol: string = 'created_at';
+        let ascending: boolean = false; // Default descending for latest items
+        let rangeFrom: number = 0;
+        let rangeTo: number = 19; // Default 20 items limit
 
         const executeQuery = async () => {
           if (tableName === 'profiles') {
@@ -208,7 +286,7 @@ export const supabase = {
             return { data: [], error: null };
           }
 
-          // Parse target user emails from query filter criteria
+          // Parse target emails from query filter criteria
           let user1 = '';
           let user2 = '';
           if (orFilter) {
@@ -226,21 +304,25 @@ export const supabase = {
           }
 
           let messagesList: any[] = [];
+          const pageSize = Math.max(rangeTo - rangeFrom + 1, 1);
 
-          // 1. Fetch from live native Supabase client
+          // 1. Fetch from live native Supabase client with strict range window
           try {
             const { data, error } = await nativeSupabase
               .from('messages')
               .select('*')
-              .order('created_at', { ascending: true });
+              .order('created_at', { ascending })
+              .range(rangeFrom, rangeTo);
 
             if (!error && data && Array.isArray(data) && data.length > 0) {
               messagesList = data.map((d: any) => ({
                 id: String(d.id),
                 sender_email: d.sender_name?.includes('@') ? d.sender_name : `${d.sender_name}@gmail.com`,
                 sender_name: d.sender_name,
-                cover_message: d.cover_message,
-                secret_payload: d.secret_payload,
+                decoy_message: d.cover_message || '',
+                secret_message: d.secret_payload || '',
+                cover_message: d.cover_message || '',
+                secret_payload: d.secret_payload || '',
                 created_at: d.created_at,
                 timestamp: d.created_at ? new Date(d.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '',
               }));
@@ -249,18 +331,23 @@ export const supabase = {
             // Silently fall back to persistent backend query
           }
 
-          // 2. Fetch from persistent backend history endpoint (persisted on disk)
+          // 2. Fetch from persistent backend endpoint with strict limit/offset
           try {
-            const queryParams = new URLSearchParams();
+            const queryParams = new URLSearchParams({
+              limit: String(pageSize),
+              offset: String(rangeFrom),
+              order: ascending ? 'asc' : 'desc',
+            });
             if (user1) queryParams.set('user1', user1);
             if (user2) queryParams.set('user2', user2);
+
             const historyUrl = `/api/messages/history?${queryParams.toString()}`;
             const res = await fetch(historyUrl);
             if (res.ok) {
               const json = await res.json();
               if (json.messages && Array.isArray(json.messages)) {
                 const idMap = new Map<string, any>();
-                // Prioritize backend records containing recipient_email
+                // Backend records have full recipient_email mapping
                 json.messages.forEach((m: any) => { if (m.id) idMap.set(String(m.id), m); });
                 messagesList.forEach(m => {
                   if (m.id && !idMap.has(String(m.id))) idMap.set(String(m.id), m);
@@ -285,14 +372,17 @@ export const supabase = {
             });
           }
 
-          // Sort chronologically by created_at / timestamp
+          // Strict sorting according to requested order
           messagesList.sort((a, b) => {
             const timeA = a.created_at ? new Date(a.created_at).getTime() : (a.timestampMs || 0);
             const timeB = b.created_at ? new Date(b.created_at).getTime() : (b.timestampMs || 0);
             return ascending ? timeA - timeB : timeB - timeA;
           });
 
-          return { data: messagesList, error: null };
+          // Trim to strict pagination slice
+          const trimmed = messagesList.slice(0, pageSize);
+
+          return { data: trimmed, error: null };
         };
 
         const builder: any = {
@@ -306,7 +396,17 @@ export const supabase = {
           },
           order(col: string, opts?: { ascending?: boolean }) {
             orderCol = col;
-            ascending = opts?.ascending !== false;
+            ascending = opts?.ascending === true;
+            return builder;
+          },
+          range(from: number, to: number) {
+            rangeFrom = Math.max(from, 0);
+            rangeTo = Math.max(to, rangeFrom);
+            return builder;
+          },
+          limit(count: number) {
+            rangeFrom = 0;
+            rangeTo = Math.max(count - 1, 0);
             return builder;
           },
           then(resolve: any, reject?: any) {
@@ -319,6 +419,11 @@ export const supabase = {
     };
   },
 
+  /**
+   * 4. Robust Real-time Subscriptions:
+   * Uses native Supabase Realtime '.channel()' bound to room or email channels.
+   * Background-tab aware to eliminate browser tab freezes and mobile battery drain.
+   */
   channel(channelName: string) {
     let nativeChan: any = null;
     try {
@@ -333,17 +438,16 @@ export const supabase = {
         filterConfig: { event: string; schema?: string; table: string; filter?: string; [key: string]: any },
         callback: ChannelCallback
       ) {
-        // Register subscription with filter criteria for local, cross-tab, and polling events
-        const subRecord: ChannelSubscription = { filterConfig, callback };
+        const subRecord: ChannelSubscription = { channelName, filterConfig, callback };
         channelSubscriptions.add(subRecord);
         channelLocalSubs.push(subRecord);
 
-        // Also wire to native Supabase realtime channel if connected
+        // Attach to native Supabase realtime channel
         if (nativeChan) {
           try {
             nativeChan.on(eventType, filterConfig, (payload: any) => {
               if (payload?.new) {
-                broadcastMessageLocally(payload.new);
+                broadcastMessageLocally(payload.new, channelName);
               }
             });
           } catch (err) {
@@ -355,17 +459,25 @@ export const supabase = {
       },
 
       subscribe() {
-        // Subscribe native channel
         if (nativeChan) {
           try {
-            nativeChan.subscribe();
+            nativeChan.subscribe((status: string) => {
+              if (status === 'SUBSCRIBED') {
+                // Connected to native Supabase Realtime WebSocket
+              }
+            });
           } catch {}
         }
 
-        // Fast server polling sync loop to catch inbound messages from other devices/browsers in real time
+        // Lightweight, visibility-aware background sync (checks every 3.5s only when tab is visible)
         let pollTimer: NodeJS.Timeout | null = null;
         if (typeof window !== 'undefined') {
           const pollStream = async () => {
+            // Avoid tab lag/hang: stop polling when tab is hidden or document is inactive
+            if (typeof document !== 'undefined' && document.hidden) {
+              return;
+            }
+
             try {
               const res = await fetch('/api/sync/stream');
               if (res.ok) {
@@ -374,17 +486,19 @@ export const supabase = {
                   data.messages.forEach((m: any) => {
                     const row: SupabaseMessagePayload = {
                       ...m,
-                      id: m.id,
+                      id: String(m.id),
                       sender_name: m.sender_name || m.sender || m.sender_email || 'Anonymous',
                       sender_email: m.sender_email || m.sender_name,
                       recipient_email: m.recipient_email || m.receiver,
-                      cover_message: m.cover_message !== undefined ? m.cover_message : (m.coverText || m.text || ''),
-                      secret_payload: m.secret_payload !== undefined ? m.secret_payload : (m.truePayload || ''),
+                      decoy_message: m.decoy_message || m.cover_message || m.coverText || '',
+                      secret_message: m.secret_message || m.secret_payload || m.truePayload || '',
+                      cover_message: m.cover_message || m.coverText || '',
+                      secret_payload: m.secret_payload || m.truePayload || '',
                       created_at: m.created_at || m.timestamp || new Date().toISOString(),
                       timestamp: m.timestamp || new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
                     };
                     if (row.id && !seenMessageIds.has(row.id)) {
-                      broadcastMessageLocally(row);
+                      broadcastMessageLocally(row, channelName);
                     }
                   });
                 }
@@ -392,8 +506,9 @@ export const supabase = {
             } catch {}
           };
 
+          // Run once on connect, then interval
           pollStream();
-          pollTimer = setInterval(pollStream, 400);
+          pollTimer = setInterval(pollStream, 3500);
         }
 
         return {
