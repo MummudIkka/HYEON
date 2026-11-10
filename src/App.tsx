@@ -86,21 +86,20 @@ export default function App() {
     if (!isValidGmail(email)) return;
 
     try {
-      // Pull only the 20 most recent messages to prevent tab freezing
+      // Pull all historical rows chronologically matching user email
       const { data, error } = await supabase
         .from('messages')
         .select('*')
         .or(`sender_email.eq.${email},recipient_email.eq.${email}`)
-        .order('created_at', { ascending: false })
-        .range(0, 19);
+        .order('created_at', { ascending: true });
 
       if (!error && Array.isArray(data) && data.length > 0) {
         const mappedMessages: SecretMessage[] = data.map((row: any) => {
           const s = String(row.sender_email || row.sender_name || row.sender || '').trim().toLowerCase();
           const r = String(row.recipient_email || row.recipient_id || row.receiver || '').trim().toLowerCase();
           const isUser = s === email;
-          const decoyText = String(row.decoy_message !== undefined ? row.decoy_message : (row.cover_message !== undefined ? row.cover_message : (row.coverText || row.text || ''))).trim();
-          const secretText = String(row.secret_message !== undefined ? row.secret_message : (row.secret_payload !== undefined ? row.secret_payload : (row.truePayload || ''))).trim();
+          const decoyText = String(row.cover_message !== undefined ? row.cover_message : (row.decoy_message !== undefined ? row.decoy_message : (row.coverText || row.text || ''))).trim();
+          const secretText = String(row.secret_payload !== undefined ? row.secret_payload : (row.secret_message !== undefined ? row.secret_message : (row.truePayload || ''))).trim();
           const timestamp = row.timestamp || (row.created_at ? new Date(row.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '');
 
           return {
@@ -124,10 +123,7 @@ export default function App() {
           };
         });
 
-        // Store trimmed 20-item window in active component state
-        const chronologicalWindow = mappedMessages.reverse();
-
-        setSecretMessages(chronologicalWindow);
+        setSecretMessages(mappedMessages);
 
         // Reconstruct threads dynamically from recent database records so conversations never vanish
         setThreads(prevThreads => {
@@ -137,7 +133,7 @@ export default function App() {
             if (key) threadMap.set(key, t);
           });
 
-          chronologicalWindow.forEach(msg => {
+          mappedMessages.forEach(msg => {
             const partnerEmail = msg.sender_email === email ? msg.recipient_email : msg.sender_email;
             if (!partnerEmail || !isValidGmail(partnerEmail)) return;
             const cleanPartner = partnerEmail.toLowerCase();
@@ -306,15 +302,14 @@ export default function App() {
             isMasked: true,
           };
 
-          const updated = [...prevMsgs, newMsg];
-          return updated.slice(-20); // Strict 20 items ceiling
+          return [...prevMsgs, newMsg];
         });
       }
     };
 
-    // Global real-time subscription channel
+    // Universal Global Real-Time Email Broadcast Channel
     const globalChannel = supabase
-      .channel('global_messages_feed')
+      .channel('global_delivery_stream')
       .on(
         'postgres_changes',
         { 
@@ -435,8 +430,7 @@ export default function App() {
   const handleSendSecretMessage = (newMsg: SecretMessage) => {
     setSecretMessages(prev => {
       if (prev.some(m => String(m.id) === String(newMsg.id))) return prev;
-      const updated = [...prev, newMsg];
-      return updated.slice(-20);
+      return [...prev, newMsg];
     });
 
     // Update active thread lastMessage snippet
@@ -460,8 +454,7 @@ export default function App() {
       const idMap = new Map<string, SecretMessage>();
       prev.forEach(m => { if (m.id) idMap.set(String(m.id), m); });
       loadedMsgs.forEach(m => { if (m.id) idMap.set(String(m.id), m); });
-      const combined = Array.from(idMap.values());
-      return combined.slice(-20); // Strict 20 items ceiling
+      return Array.from(idMap.values());
     });
   }, []);
 
@@ -473,7 +466,7 @@ export default function App() {
         const s = (m.sender_email || m.senderIdentifier || '').toLowerCase();
         const r = (m.recipient_email || m.receiver || '').toLowerCase();
         return (partner && (s === partner || r === partner));
-      }).slice(-20)
+      })
     : [];
 
   // -------------------------------------------------------------

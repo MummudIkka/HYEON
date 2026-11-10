@@ -19,12 +19,12 @@ app.use(express.json());
 // 1. VERCEL SERVERLESS ENVIRONMENT VARIABLE EXTRACTION & GEMINI AI ENGINE
 // ==========================================
 // Re-engineer the LLM steganographic masking routine to fetch its access tokens dynamically from the hosting environment.
-const geminiApiKey = process.env.NEXT_PUBLIC_GEMINI_API_KEY || process.env.GEMINI_API_KEY || '';
+const geminiApiKey = process.env.GEMINI_API_KEY || '';
 
 if (!geminiApiKey || geminiApiKey === 'MY_GEMINI_API_KEY') {
-  console.log('[Steganography Engine] Dynamic environment variable NEXT_PUBLIC_GEMINI_API_KEY is empty or undefined during compilation. Initializing model pipeline in resilient fallback mode.');
+  console.log('[Steganography Engine] Dynamic environment variable GEMINI_API_KEY is empty or undefined during compilation. Initializing model pipeline in resilient fallback mode.');
 } else {
-  console.log('[Steganography Engine] Successfully initialized model pipeline with dynamic hosting environment credentials.');
+  console.log('[Steganography Engine] Successfully initialized serverless Gemini AI engine with process.env.GEMINI_API_KEY.');
 }
 
 let ai: GoogleGenAI | null = null;
@@ -574,7 +574,7 @@ app.post(['/api/messages/send', '/api/sync/stream'], (req: Request, res: Respons
 app.get(['/api/messages/history', '/api/messages/select'], (req: Request, res: Response) => {
   const user1 = String(req.query.user1 || '').trim().toLowerCase();
   const user2 = String(req.query.user2 || '').trim().toLowerCase();
-  const limit = req.query.limit ? Math.min(Math.max(parseInt(req.query.limit as string, 10), 1), 100) : 20;
+  const limit = req.query.limit ? Math.min(Math.max(parseInt(req.query.limit as string, 10), 1), 1000) : 1000;
   const offset = req.query.offset ? Math.max(parseInt(req.query.offset as string, 10), 0) : 0;
   const order = req.query.order === 'desc' ? 'desc' : 'asc';
 

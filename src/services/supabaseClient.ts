@@ -3,7 +3,7 @@ import { createClient } from '@supabase/supabase-js';
 // Project credentials with exact verified production configuration
 export const SUPABASE_URL = (() => {
   const envUrl = 
-    (typeof process !== 'undefined' && process.env?.NEXT_PUBLIC_SUPABASE_URL) || 
+    (typeof process !== 'undefined' && process.env?.SUPABASE_PRIVATE_URL) || 
     (typeof import.meta !== 'undefined' && (import.meta as any).env?.VITE_SUPABASE_URL);
   if (envUrl && envUrl.includes('supabase.co') && envUrl !== 'https://supabase.co') {
     return envUrl;
@@ -12,7 +12,7 @@ export const SUPABASE_URL = (() => {
 })();
 
 export const SUPABASE_ANON_KEY = 
-  (typeof process !== 'undefined' && process.env?.NEXT_PUBLIC_SUPABASE_ANON_KEY) || 
+  (typeof process !== 'undefined' && process.env?.SUPABASE_PRIVATE_ANON_KEY) || 
   (typeof import.meta !== 'undefined' && (import.meta as any).env?.VITE_SUPABASE_ANON_KEY) || 
   "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InFldWZsYW1ucGFlZ3pwc2RsbHp0Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTI2NjQ4NTEsImV4cCI6MjEwODI0MDg1MX0.9JvcISy3QDmfTzNikCSLeFMmJWQJcMlz7l-e9hPKMHM";
 
@@ -270,9 +270,10 @@ export const supabase = {
         let orFilter: string | null = null;
         const eqFilters: { col: string; val: any }[] = [];
         let orderCol: string = 'created_at';
-        let ascending: boolean = false; // Default descending for latest items
+        let ascending: boolean = true; // Default ascending for chronological order
         let rangeFrom: number = 0;
-        let rangeTo: number = 19; // Default 20 items limit
+        let rangeTo: number = 999;
+        let hasRange: boolean = false;
 
         const executeQuery = async () => {
           if (tableName === 'profiles') {
@@ -292,8 +293,12 @@ export const supabase = {
           if (orFilter) {
             const matches = orFilter.match(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g);
             if (matches && matches.length >= 2) {
-              user1 = matches[0].toLowerCase();
-              user2 = matches[1].toLowerCase();
+              const u0 = matches[0].toLowerCase();
+              const u1 = matches[1].toLowerCase();
+              user1 = u0;
+              if (u1 !== u0) {
+                user2 = u1;
+              }
             } else if (matches && matches.length === 1) {
               user1 = matches[0].toLowerCase();
             }
@@ -304,15 +309,20 @@ export const supabase = {
           }
 
           let messagesList: any[] = [];
-          const pageSize = Math.max(rangeTo - rangeFrom + 1, 1);
+          const pageSize = hasRange ? Math.max(rangeTo - rangeFrom + 1, 1) : 1000;
 
-          // 1. Fetch from live native Supabase client with strict range window
+          // 1. Fetch from live native Supabase client
           try {
-            const { data, error } = await nativeSupabase
+            let nativeQuery = nativeSupabase
               .from('messages')
               .select('*')
-              .order('created_at', { ascending })
-              .range(rangeFrom, rangeTo);
+              .order('created_at', { ascending });
+            
+            if (hasRange) {
+              nativeQuery = nativeQuery.range(rangeFrom, rangeTo);
+            }
+
+            const { data, error } = await nativeQuery;
 
             if (!error && data && Array.isArray(data) && data.length > 0) {
               messagesList = data.map((d: any) => ({
@@ -331,7 +341,7 @@ export const supabase = {
             // Silently fall back to persistent backend query
           }
 
-          // 2. Fetch from persistent backend endpoint with strict limit/offset
+          // 2. Fetch from persistent backend endpoint
           try {
             const queryParams = new URLSearchParams({
               limit: String(pageSize),
@@ -379,10 +389,10 @@ export const supabase = {
             return ascending ? timeA - timeB : timeB - timeA;
           });
 
-          // Trim to strict pagination slice
-          const trimmed = messagesList.slice(0, pageSize);
+          // Trim to strict pagination slice if range was explicitly requested
+          const result = hasRange ? messagesList.slice(0, pageSize) : messagesList;
 
-          return { data: trimmed, error: null };
+          return { data: result, error: null };
         };
 
         const builder: any = {
@@ -396,15 +406,17 @@ export const supabase = {
           },
           order(col: string, opts?: { ascending?: boolean }) {
             orderCol = col;
-            ascending = opts?.ascending === true;
+            ascending = opts?.ascending !== false;
             return builder;
           },
           range(from: number, to: number) {
+            hasRange = true;
             rangeFrom = Math.max(from, 0);
             rangeTo = Math.max(to, rangeFrom);
             return builder;
           },
           limit(count: number) {
+            hasRange = true;
             rangeFrom = 0;
             rangeTo = Math.max(count - 1, 0);
             return builder;

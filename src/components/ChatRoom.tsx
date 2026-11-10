@@ -38,9 +38,9 @@ export const ChatRoom: React.FC<ChatRoomProps> = ({
   onLoadHistoricalMessages,
   onOpenPersonaConfig,
 }) => {
-  // Trimmed 20-message window state to prevent DOM tree blooming and mobile tab lag
+  // Active room messages state
   const [roomMessages, setRoomMessages] = useState<SecretMessage[]>(() => {
-    return secretMessages.slice(-20);
+    return secretMessages;
   });
 
   // Local revealed secret messages state
@@ -96,15 +96,15 @@ export const ChatRoom: React.FC<ChatRoomProps> = ({
   const roomId = [currentUserGmailAddress, targetPartnerGmailAddress].sort().join('_').replace(/[^a-zA-Z0-9]/g, '_');
 
   // -------------------------------------------------------------
-  // 2. LIGHTWEIGHT DATA FETCHING (FIX TAB LAG/HANG)
-  // Completely avoid fetching the entire history.
-  // Use .order('created_at', { ascending: false }) and .range(0, 19) to pull only the 20 most recent items.
-  // Store only this trimmed window in active component state.
+  // 3. FLAWLESS HISTORICAL DATA RETRIEVAL ON INITIALIZATION
+  // The exact second a user switches between active threads or mounts the view,
+  // execute an asynchronous SELECT query targeting the live 'messages' table:
+  // SELECT * FROM messages WHERE (sender_email = currentUserGmailAddress AND recipient_email = targetPartnerGmailAddress) OR (sender_email = targetPartnerGmailAddress AND recipient_email = currentUserGmailAddress) ORDER BY created_at ASC
   // -------------------------------------------------------------
   useEffect(() => {
     let isCancelled = false;
 
-    const fetchRecentPaginatedMessages = async () => {
+    const fetchHistoricalMessages = async () => {
       if (!isValidGmail(currentUserGmailAddress) || !isValidGmail(targetPartnerGmailAddress)) {
         return;
       }
@@ -113,24 +113,21 @@ export const ChatRoom: React.FC<ChatRoomProps> = ({
       try {
         const queryFilter = `(sender_email = ${currentUserGmailAddress} AND recipient_email = ${targetPartnerGmailAddress}) OR (sender_email = ${targetPartnerGmailAddress} AND recipient_email = ${currentUserGmailAddress})`;
         
-        // Pull only 20 most recent items using strict pagination
         const { data, error } = await supabase
           .from('messages')
           .select('*')
           .or(queryFilter)
-          .order('created_at', { ascending: false })
-          .range(0, 19);
+          .order('created_at', { ascending: true });
 
         if (isCancelled) return;
 
         if (!error && Array.isArray(data)) {
-          // Parse both secret_message and decoy_message together
-          const mappedRecent: SecretMessage[] = data.map((row: any) => {
+          const mappedHistorical: SecretMessage[] = data.map((row: any) => {
             const senderEmail = String(row.sender_email || row.sender_name || row.sender || '').trim().toLowerCase();
             const recipientEmail = String(row.recipient_email || row.recipient_id || row.receiver || '').trim().toLowerCase();
             const isUser = senderEmail === currentUserGmailAddress;
-            const decoyText = String(row.decoy_message !== undefined ? row.decoy_message : (row.cover_message !== undefined ? row.cover_message : (row.coverText || row.text || ''))).trim();
-            const secretText = String(row.secret_message !== undefined ? row.secret_message : (row.secret_payload !== undefined ? row.secret_payload : (row.truePayload || ''))).trim();
+            const decoyText = String(row.cover_message !== undefined ? row.cover_message : (row.decoy_message !== undefined ? row.decoy_message : (row.coverText || row.text || ''))).trim();
+            const secretText = String(row.secret_payload !== undefined ? row.secret_payload : (row.secret_message !== undefined ? row.secret_message : (row.truePayload || ''))).trim();
             const timestamp = row.timestamp || (row.created_at ? new Date(row.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '');
 
             return {
@@ -154,18 +151,15 @@ export const ChatRoom: React.FC<ChatRoomProps> = ({
             };
           });
 
-          // Reverse descending fetch result so chronological order flows from top to bottom
-          const chronologicalWindow = mappedRecent.reverse();
-
-          // Store only this trimmed 20-message window in active component state
-          setRoomMessages(chronologicalWindow);
+          // Dynamically append all loaded historical rows to the active chat screen view
+          setRoomMessages(mappedHistorical);
 
           if (onLoadHistoricalMessages) {
-            onLoadHistoricalMessages(chronologicalWindow);
+            onLoadHistoricalMessages(mappedHistorical);
           }
         }
       } catch (err) {
-        console.warn('[Paginated Fetch] Notice:', err);
+        console.warn('[Historical Messages Retrieval] Notice:', err);
       } finally {
         if (!isCancelled) {
           setIsLoadingHistory(false);
@@ -173,83 +167,85 @@ export const ChatRoom: React.FC<ChatRoomProps> = ({
       }
     };
 
-    fetchRecentPaginatedMessages();
+    fetchHistoricalMessages();
 
     return () => {
       isCancelled = true;
     };
-  }, [thread.id, currentUserGmailAddress, targetPartnerGmailAddress]);
+  }, [thread.id, currentUserGmailAddress, targetPartnerGmailAddress, onLoadHistoricalMessages]);
 
   // -------------------------------------------------------------
-  // 4. ROBUST REAL-TIME SUBSCRIPTIONS
-  // Listen to changes using .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages' }, ...)
-  // bound to the active room channel. Cleanly merge incoming rows with 20-message state.
+  // 2. UNIVERSAL GLOBAL REAL-TIME EMAIL BROADCAST LISTENER
+  // Remove all room-id calculations, dynamic text strings, or session tokens from channel initializer keys.
+  // Monitor the entire messages table globally for any incoming 'INSERT' actions where recipient_email matches currentUserGmailAddress.
   // -------------------------------------------------------------
-  useEffect(() => {
-    const handleIncomingInsert = (payload: any) => {
-      const newRow = payload?.new as SupabaseMessagePayload;
-      if (!newRow) return;
+  const appendMessageBubbleToLeftLayout = useCallback((newRow: SupabaseMessagePayload) => {
+    if (!newRow) return;
 
-      const senderEmail = String(newRow.sender_email || newRow.sender_name || newRow.sender || '').trim().toLowerCase();
-      const recipientEmail = String(newRow.recipient_email || newRow.recipient_id || newRow.receiver || '').trim().toLowerCase();
+    const senderEmail = String(newRow.sender_email || newRow.sender_name || newRow.sender || '').trim().toLowerCase();
+    const recipientEmail = String(newRow.recipient_email || newRow.recipient_id || newRow.receiver || '').trim().toLowerCase();
 
-      // Check if this row belongs to this conversation room
-      const isForCurrentRoom = 
-        (senderEmail === currentUserGmailAddress && recipientEmail === targetPartnerGmailAddress) ||
-        (senderEmail === targetPartnerGmailAddress && recipientEmail === currentUserGmailAddress) ||
-        newRow.room_id === roomId ||
-        newRow.chat_id === thread.id;
+    // Verify recipient matches current user exactly
+    if (recipientEmail !== currentUserGmailAddress) return;
 
-      if (!isForCurrentRoom) return;
+    // Filter to ensure message belongs to active target partner thread
+    if (senderEmail !== targetPartnerGmailAddress) return;
 
-      const isUser = senderEmail === currentUserGmailAddress;
-      const decoyText = String(newRow.decoy_message !== undefined ? newRow.decoy_message : (newRow.cover_message !== undefined ? newRow.cover_message : (newRow.coverText || newRow.text || ''))).trim();
-      const secretText = String(newRow.secret_message !== undefined ? newRow.secret_message : (newRow.secret_payload !== undefined ? newRow.secret_payload : (newRow.truePayload || ''))).trim();
-      const timestamp = newRow.timestamp || (newRow.created_at ? new Date(newRow.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
-      const msgId = String(newRow.id || `msg-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`);
+    const decoyText = String(newRow.cover_message !== undefined ? newRow.cover_message : (newRow.decoy_message !== undefined ? newRow.decoy_message : (newRow.coverText || newRow.text || ''))).trim();
+    const secretText = String(newRow.secret_payload !== undefined ? newRow.secret_payload : (newRow.secret_message !== undefined ? newRow.secret_message : (newRow.truePayload || ''))).trim();
+    const timestamp = newRow.timestamp || (newRow.created_at ? new Date(newRow.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
+    const msgId = String(newRow.id || `msg-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`);
 
-      const incomingMsg: SecretMessage = {
-        id: msgId,
-        chatId: newRow.chat_id || thread.id,
-        sender: isUser ? 'user' : 'contact',
-        senderIdentifier: senderEmail,
-        sender_email: senderEmail,
-        receiver: recipientEmail,
-        recipient_email: recipientEmail,
-        decoy_message: decoyText,
-        secret_message: secretText,
-        cover_message: decoyText,
-        secret_payload: secretText,
-        coverText: decoyText,
-        truePayload: secretText,
-        timestamp,
-        status: 'delivered',
-        urgencyLevel: secretText.length > 50 ? 'high' : 'medium',
-        isMasked: true,
-      };
-
-      // Cleanly merge with the 20-message display state without mutation, preventing memory leak
-      setRoomMessages(prev => {
-        if (prev.some(m => String(m.id) === msgId)) return prev;
-        const updated = [...prev, incomingMsg];
-        return updated.slice(-20); // Strict 20 items ceiling
-      });
+    const incomingBubble: SecretMessage = {
+      id: msgId,
+      chatId: newRow.chat_id || thread.id,
+      sender: 'contact',
+      senderIdentifier: senderEmail,
+      sender_email: senderEmail,
+      receiver: recipientEmail,
+      recipient_email: recipientEmail,
+      decoy_message: decoyText,
+      secret_message: secretText,
+      cover_message: decoyText,
+      secret_payload: secretText,
+      coverText: decoyText,
+      truePayload: secretText,
+      timestamp,
+      status: 'delivered',
+      urgencyLevel: secretText.length > 50 ? 'high' : 'medium',
+      isMasked: true,
     };
 
-    // Initialize room-bound real-time subscription channel
-    const roomChannel = supabase
-      .channel(`room_${roomId}`)
+    // Dynamically draw the chat bubble on their screen grid in a split second
+    setRoomMessages(prev => {
+      if (prev.some(m => String(m.id) === msgId)) return prev;
+      return [...prev, incomingBubble];
+    });
+  }, [currentUserGmailAddress, targetPartnerGmailAddress, thread.id]);
+
+  useEffect(() => {
+    // Universal Global Real-Time Email Broadcast Listener:
+    // Remove all room-id calculations, dynamic text strings, or session tokens from channel initializer keys.
+    const deliveryStreamChannel = supabase
+      .channel('global_delivery_stream')
       .on(
         'postgres_changes',
-        { event: 'INSERT', schema: 'public', table: 'messages' },
-        handleIncomingInsert
+        { 
+          event: 'INSERT', 
+          schema: 'public', 
+          table: 'messages', 
+          filter: `recipient_email=eq.${currentUserGmailAddress}` 
+        },
+        (payload: any) => { 
+          appendMessageBubbleToLeftLayout(payload?.new); 
+        }
       )
       .subscribe();
 
     return () => {
-      roomChannel.unsubscribe();
+      deliveryStreamChannel.unsubscribe();
     };
-  }, [roomId, thread.id, currentUserGmailAddress, targetPartnerGmailAddress]);
+  }, [currentUserGmailAddress, appendMessageBubbleToLeftLayout]);
 
   // Auto scroll to latest message smoothly
   useEffect(() => {
@@ -304,25 +300,19 @@ export const ChatRoom: React.FC<ChatRoomProps> = ({
       const result = await generateSteganoCover(trueSensitiveMessageText, activePersona, recentCoversHistory);
       const generatedMundaneCoverText = result.coverText || 'Sounds good, let me check and get back to you shortly.';
 
-      // Explicitly package both secret_message and decoy_message into the insert payload
-      const insertPayload = { 
+      // Mandate Immediate Write-Through to Supabase Messages Table:
+      const { data } = await supabase.from('messages').insert([{ 
         sender_email: currentUserEmailString, 
         recipient_email: targetPartnerEmailString, 
-        decoy_message: generatedMundaneCoverText, 
-        secret_message: trueSensitiveMessageText,
         cover_message: generatedMundaneCoverText, 
-        secret_payload: trueSensitiveMessageText,
-        room_id: roomId,
-        chat_id: thread.id,
-      };
-
-      const { data } = await supabase.from('messages').insert([insertPayload]);
+        secret_payload: trueSensitiveMessageText
+      }]);
 
       const insertedRow = (data && data[0]) ? data[0] : null;
       const msgId = String(insertedRow?.id || `msg-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`);
       const timestampString = insertedRow?.timestamp || new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
-      // Cleanly append to local 20-message window
+      // Update local visual indicators: Sent Messages aligned completely to RIGHT side with #241335
       const localRecord: SecretMessage = {
         id: msgId,
         chatId: thread.id,
@@ -345,8 +335,7 @@ export const ChatRoom: React.FC<ChatRoomProps> = ({
 
       setRoomMessages(prev => {
         if (prev.some(m => String(m.id) === msgId)) return prev;
-        const updated = [...prev, localRecord];
-        return updated.slice(-20);
+        return [...prev, localRecord];
       });
 
       onSendSecretMessage(localRecord);
