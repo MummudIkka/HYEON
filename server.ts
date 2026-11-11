@@ -19,12 +19,12 @@ app.use(express.json());
 // 1. VERCEL SERVERLESS ENVIRONMENT VARIABLE EXTRACTION & GEMINI AI ENGINE
 // ==========================================
 // Re-engineer the LLM steganographic masking routine to fetch its access tokens dynamically from the hosting environment.
-const geminiApiKey = process.env.GEMINI_API_KEY || '';
+const geminiApiKey = process.env.NEXT_PUBLIC_GEMINI_API_KEY || process.env.GEMINI_API_KEY || '';
 
 if (!geminiApiKey || geminiApiKey === 'MY_GEMINI_API_KEY') {
-  console.log('[Steganography Engine] Dynamic environment variable GEMINI_API_KEY is empty or undefined during compilation. Initializing model pipeline in resilient fallback mode.');
+  console.log('[Steganography Engine] Dynamic environment variable NEXT_PUBLIC_GEMINI_API_KEY is empty or undefined during compilation. Initializing model pipeline in resilient fallback mode.');
 } else {
-  console.log('[Steganography Engine] Successfully initialized serverless Gemini AI engine with process.env.GEMINI_API_KEY.');
+  console.log('[Steganography Engine] Successfully initialized serverless Gemini AI engine with dynamic hosting environment credentials.');
 }
 
 let ai: GoogleGenAI | null = null;

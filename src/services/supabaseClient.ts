@@ -3,16 +3,16 @@ import { createClient } from '@supabase/supabase-js';
 // Project credentials with exact verified production configuration
 export const SUPABASE_URL = (() => {
   const envUrl = 
-    (typeof process !== 'undefined' && process.env?.SUPABASE_PRIVATE_URL) || 
+    (typeof process !== 'undefined' && (process.env?.NEXT_PUBLIC_SUPABASE_URL || process.env?.SUPABASE_PRIVATE_URL)) || 
     (typeof import.meta !== 'undefined' && (import.meta as any).env?.VITE_SUPABASE_URL);
   if (envUrl && envUrl.includes('supabase.co') && envUrl !== 'https://supabase.co') {
     return envUrl;
   }
-  return "https://qeuflamnpaegzpsdllzt.supabase.co";
+  return "https://ghjqqhunswpawsqjjulx.supabase.co";
 })();
 
 export const SUPABASE_ANON_KEY = 
-  (typeof process !== 'undefined' && process.env?.SUPABASE_PRIVATE_ANON_KEY) || 
+  (typeof process !== 'undefined' && (process.env?.NEXT_PUBLIC_SUPABASE_ANON_KEY || process.env?.SUPABASE_PRIVATE_ANON_KEY)) || 
   (typeof import.meta !== 'undefined' && (import.meta as any).env?.VITE_SUPABASE_ANON_KEY) || 
   "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InFldWZsYW1ucGFlZ3pwc2RsbHp0Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTI2NjQ4NTEsImV4cCI6MjEwODI0MDg1MX0.9JvcISy3QDmfTzNikCSLeFMmJWQJcMlz7l-e9hPKMHM";
 

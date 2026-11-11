@@ -2,12 +2,12 @@ import { PersonaConfig } from '../types';
 
 // Configure Vercel Serverless Environment Variable Fetching:
 // Initialize the model pipeline access token dynamically from the hosting environment.
-const geminiApiKey = process.env.GEMINI_API_KEY;
+const geminiApiKey = process.env.NEXT_PUBLIC_GEMINI_API_KEY || process.env.GEMINI_API_KEY;
 
 if (!geminiApiKey || geminiApiKey === 'MY_GEMINI_API_KEY') {
-  console.log('[Steganography Engine] Dynamic environment variable GEMINI_API_KEY is empty or undefined during compilation. Initializing model pipeline in resilient serverless fallback mode.');
+  console.log('[Steganography Engine] Dynamic environment variable NEXT_PUBLIC_GEMINI_API_KEY is empty or undefined during compilation. Initializing model pipeline in resilient serverless fallback mode.');
 } else {
-  console.log('[Steganography Engine] Dynamic environment variable GEMINI_API_KEY successfully extracted from hosting environment.');
+  console.log('[Steganography Engine] Dynamic environment variable NEXT_PUBLIC_GEMINI_API_KEY successfully extracted from hosting environment.');
 }
 
 export interface GenerateCoverResult {
