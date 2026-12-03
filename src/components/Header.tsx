@@ -1,0 +1,107 @@
+import React from 'react';
+import { AlertCircle, LogOut, QrCode, X } from 'lucide-react';
+import { isDbConfigured } from '../supabaseClient.js';
+import { MchatUser } from '../types';
+
+interface HeaderProps {
+  currentUser: MchatUser | null;
+  onLogout: () => void;
+  onOpenQr: () => void;
+  errorToast: string | null;
+  onDismissError: () => void;
+}
+
+export const Header: React.FC<HeaderProps> = ({
+  currentUser,
+  onLogout,
+  onOpenQr,
+  errorToast,
+  onDismissError,
+}) => {
+  return (
+    <div className="shrink-0 z-30">
+      <header className="h-14 border-b border-white/10 bg-[#0f121a]/95 backdrop-blur-md px-3 sm:px-6 flex items-center justify-between gap-3">
+        <div className="flex items-center gap-3 sm:gap-4 min-w-0">
+          <span className="text-lg font-bold tracking-tight text-white font-mono whitespace-nowrap shrink-0">
+            Mchat
+          </span>
+
+          <div
+            className="inline-flex items-center gap-2 text-xs font-mono whitespace-nowrap shrink-0"
+            title={
+              isDbConfigured
+                ? 'VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY are loaded'
+                : 'VITE_SUPABASE_URL or VITE_SUPABASE_ANON_KEY is missing'
+            }
+          >
+            <span
+              className={`w-2.5 h-2.5 rounded-full shrink-0 ${
+                isDbConfigured
+                  ? 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.7)]'
+                  : 'bg-rose-500 shadow-[0_0_8px_rgba(244,63,94,0.7)]'
+              }`}
+            />
+            <span className={isDbConfigured ? 'text-emerald-300 font-semibold' : 'text-rose-300 font-semibold'}>
+              {isDbConfigured ? 'DB CONNECTED' : 'MISSING VITE KEYS'}
+            </span>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+          <button
+            type="button"
+            onClick={onOpenQr}
+            className="min-h-[40px] px-3 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-medium text-slate-200 flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <QrCode className="w-3.5 h-3.5 text-purple-300" />
+            <span className="hidden xs:inline sm:inline">Share Room / QR</span>
+            <span className="xs:hidden sm:hidden">QR</span>
+          </button>
+
+          {currentUser && (
+            <>
+              <div className="hidden md:flex flex-col items-end leading-tight max-w-[200px]">
+                <span className="text-xs font-semibold text-white truncate max-w-full">
+                  {currentUser.display_name}
+                </span>
+                <span className="text-[11px] font-mono text-slate-400 truncate max-w-full">
+                  {currentUser.email}
+                </span>
+              </div>
+
+              <button
+                type="button"
+                onClick={onLogout}
+                className="min-h-[40px] px-3 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-medium text-slate-200 flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <LogOut className="w-3.5 h-3.5 text-slate-400" />
+                <span>Log Out</span>
+              </button>
+            </>
+          )}
+        </div>
+      </header>
+
+      {errorToast && (
+        <div
+          role="alert"
+          className="bg-rose-950/95 border-b border-rose-500/50 px-4 sm:px-6 py-2.5 flex items-center justify-between gap-3 text-rose-100 text-xs sm:text-sm"
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
+            <span className="font-mono break-words">{errorToast}</span>
+          </div>
+
+          <button
+            type="button"
+            onClick={onDismissError}
+            aria-label="Dismiss error alert"
+            className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-md hover:bg-rose-500/20 text-rose-200 shrink-0 cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+    </div>
+  );
+};

@@ -19,12 +19,12 @@ app.use(express.json());
 // 1. VERCEL SERVERLESS ENVIRONMENT VARIABLE EXTRACTION & GEMINI AI ENGINE
 // ==========================================
 // Re-engineer the LLM steganographic masking routine to fetch its access tokens dynamically from the hosting environment.
-const geminiApiKey = process.env.NEXT_PUBLIC_GEMINI_API_KEY || process.env.GEMINI_API_KEY || '';
+const geminiApiKey = process.env.GEMINI_API_KEY || '';
 
 if (!geminiApiKey || geminiApiKey === 'MY_GEMINI_API_KEY') {
-  console.log('[Steganography Engine] Dynamic environment variable NEXT_PUBLIC_GEMINI_API_KEY is empty or undefined during compilation. Initializing model pipeline in resilient fallback mode.');
+  console.log('[Steganography Engine] GEMINI_API_KEY is not set. Initializing model pipeline in fallback mode.');
 } else {
-  console.log('[Steganography Engine] Successfully initialized serverless Gemini AI engine with dynamic hosting environment credentials.');
+  console.log('[Steganography Engine] Successfully initialized serverless Gemini AI engine.');
 }
 
 let ai: GoogleGenAI | null = null;
@@ -135,12 +135,10 @@ STRICT STEGANOGRAPHIC PROTOCOL RULES:
           : `Secret Payload to mask: "${secretPayload}". Generate the innocent cover text message now according to ${displayName}'s persona:`;
 
         const geminiResponse = await ai.models.generateContent({
-          model: 'gemini-3.8-flash',
+          model: 'gemini-4-hydrogen',
           contents: promptContent,
           config: {
             systemInstruction: systemPrompt,
-            temperature: 0.9,
-            topP: 0.95,
           },
         });
 
@@ -190,7 +188,7 @@ STRICT STEGANOGRAPHIC PROTOCOL RULES:
     res.json({
       success: true,
       coverText: coverText,
-      engine: ai ? 'gemini-3.8-flash' : 'protocol-fallback-engine',
+      engine: ai ? 'gemini-4-hydrogen' : 'protocol-fallback-engine',
     });
   } catch (error: any) {
     console.error('Error generating cover text:', error);
