@@ -20,25 +20,18 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   const [validationError, setValidationError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
 
-  const normalizeGmail = (raw: string): string | null => {
-    const cleaned = raw.trim().toLowerCase();
-    if (!cleaned || !cleaned.endsWith('@gmail.com') || cleaned.length <= '@gmail.com'.length) {
-      return null;
-    }
-    return cleaned;
-  };
-
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setValidationError(null);
 
-    const validEmail = normalizeGmail(email);
-    if (!validEmail) {
+    const cleanEmail = email.trim().toLowerCase();
+    const cleanPassword = password.trim();
+
+    if (!cleanEmail || !cleanEmail.endsWith('@gmail.com') || cleanEmail.length <= '@gmail.com'.length) {
       setValidationError('Access restricted: Please enter a valid @gmail.com address.');
       return;
     }
 
-    const cleanPassword = password.trim();
     if (!cleanPassword) {
       setValidationError('Password is required.');
       return;
@@ -58,85 +51,80 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
         const cleanName = displayName.trim();
         if (!cleanName) {
           setValidationError('Display Name is required.');
-          setIsLoading(false);
           return;
         }
 
-        let { data, error } = await supabase
+        const { data: existingProfile, error: lookupError } = await supabase
           .from('profiles')
-          .insert([
-            {
-              email: validEmail,
-              username: cleanName,
-              password: cleanPassword,
-            },
-          ])
-          .select();
+          .select('*')
+          .ilike('email', cleanEmail)
+          .maybeSingle();
 
-        // Fallback if Supabase profiles table uses 'display_name' column instead of 'username'
-        if (error && error.message && error.message.toLowerCase().includes('username')) {
-          const retry = await supabase
-            .from('profiles')
-            .insert([
-              {
-                email: validEmail,
-                display_name: cleanName,
-                password: cleanPassword,
-              },
-            ])
-            .select();
-          data = retry.data;
-          error = retry.error;
+        if (lookupError) {
+          onSupabaseError(`Supabase error (Account Check): ${lookupError.message}`);
+          setValidationError(lookupError.message);
+          return;
         }
+
+        if (existingProfile) {
+          setValidationError('An account with this Gmail already exists. Please log in.');
+          return;
+        }
+
+        const { data, error } = await supabase
+          .from('profiles')
+          .insert([{ email: cleanEmail, username: cleanName, password: cleanPassword }])
+          .select()
+          .single();
 
         if (error) {
           onSupabaseError(`Supabase error (Create Account): ${error.message}`);
           setValidationError(error.message);
-          setIsLoading(false);
           return;
         }
 
-        const row = data && data[0] ? data[0] : {};
-        const user: MchatUser = {
-          id: row.id,
-          email: validEmail,
-          display_name: row.display_name || row.username || cleanName,
-          created_at: row.created_at,
-        };
+        if (!data) {
+          const msg = 'Account creation failed: Supabase did not return the created profile.';
+          onSupabaseError(msg);
+          setValidationError(msg);
+          return;
+        }
 
-        localStorage.setItem('mchat_user', JSON.stringify(user));
-        onAuthSuccess(user);
+        localStorage.setItem('mchat_user', JSON.stringify(data));
+        const normalizedUser: MchatUser = {
+          ...data,
+          email: String(data.email || cleanEmail).trim().toLowerCase(),
+          username: data.username || cleanName,
+          display_name: data.display_name || data.username || cleanName,
+        };
+        onAuthSuccess(normalizedUser);
       } else {
         const { data, error } = await supabase
           .from('profiles')
           .select('*')
-          .eq('email', validEmail)
+          .ilike('email', cleanEmail)
           .eq('password', cleanPassword)
-          .limit(1);
+          .maybeSingle();
 
         if (error) {
           onSupabaseError(`Supabase error (Log In): ${error.message}`);
           setValidationError(error.message);
-          setIsLoading(false);
           return;
         }
 
-        if (!data || data.length === 0) {
-          setValidationError('Invalid Gmail address or password.');
-          setIsLoading(false);
+        if (!data) {
+          setValidationError('Invalid Gmail or password. Please check your credentials or create an account.');
           return;
         }
 
-        const row = data[0];
-        const user: MchatUser = {
-          id: row.id,
-          email: String(row.email).trim().toLowerCase(),
-          display_name: row.display_name || row.username || validEmail.split('@')[0],
-          created_at: row.created_at,
+        localStorage.setItem('mchat_user', JSON.stringify(data));
+        const normalizedUser: MchatUser = {
+          ...data,
+          email: String(data.email || cleanEmail).trim().toLowerCase(),
+          username: data.username || data.display_name || cleanEmail.split('@')[0],
+          display_name: data.display_name || data.username || cleanEmail.split('@')[0],
         };
-
-        localStorage.setItem('mchat_user', JSON.stringify(user));
-        onAuthSuccess(user);
+        onAuthSuccess(normalizedUser);
       }
     } catch (err: any) {
       const msg = err?.message || 'Unexpected error communicating with Supabase.';

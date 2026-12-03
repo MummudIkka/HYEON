@@ -17,11 +17,12 @@ function readStoredMchatUser(): MchatUser | null {
       typeof parsed.email === 'string' &&
       parsed.email.trim().toLowerCase().endsWith('@gmail.com')
     ) {
+      const normalizedEmail = parsed.email.trim().toLowerCase();
       return {
-        id: parsed.id,
-        email: parsed.email.trim().toLowerCase(),
-        display_name: parsed.display_name || parsed.username || parsed.email.split('@')[0],
-        created_at: parsed.created_at,
+        ...parsed,
+        email: normalizedEmail,
+        username: parsed.username || parsed.display_name || normalizedEmail.split('@')[0],
+        display_name: parsed.display_name || parsed.username || normalizedEmail.split('@')[0],
       };
     }
   } catch {
@@ -69,7 +70,7 @@ export default function App() {
     const { data, error } = await supabase
       .from('messages')
       .select('*')
-      .or(`sender_email.eq.${me},recipient_email.eq.${me}`)
+      .or(`sender_email.ilike.${me},recipient_email.ilike.${me}`)
       .order('created_at', { ascending: true });
 
     if (error) {

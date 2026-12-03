@@ -62,7 +62,7 @@ export const Header: React.FC<HeaderProps> = ({
             <>
               <div className="hidden md:flex flex-col items-end leading-tight max-w-[200px]">
                 <span className="text-xs font-semibold text-white truncate max-w-full">
-                  {currentUser.display_name}
+                  {currentUser.username || currentUser.display_name || currentUser.email}
                 </span>
                 <span className="text-[11px] font-mono text-slate-400 truncate max-w-full">
                   {currentUser.email}

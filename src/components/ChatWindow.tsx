@@ -80,7 +80,8 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
       return;
     }
 
-    const partner = activeChatEmail.trim().toLowerCase();
+    const cleanSender = currentUser.email.trim().toLowerCase();
+    const cleanRecipient = activeChatEmail.trim().toLowerCase();
     const last5Covers = messages
       .slice(-5)
       .map((m) => m.cover_message)
@@ -97,8 +98,8 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
         .from('messages')
         .insert([
           {
-            sender_email: me,
-            recipient_email: partner,
+            sender_email: cleanSender,
+            recipient_email: cleanRecipient,
             cover_message: coverMessage,
             secret_payload: secretPayload,
           },
