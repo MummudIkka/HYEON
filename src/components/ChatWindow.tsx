@@ -72,11 +72,17 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
     e.preventDefault();
     if (!activeChatEmail || isSending) return;
 
-    const secretPayload = textInput.trim();
-    if (!secretPayload) return;
+    const rawSecretText = textInput.trim();
+    if (!rawSecretText) return;
 
     if (!isDbConfigured) {
-      onSupabaseError('Cannot send message: Missing VITE_SUPABASE_URL or VITE_SUPABASE_ANON_KEY.');
+      const msg = 'Missing VITE_SUPABASE_URL or VITE_SUPABASE_ANON_KEY.';
+      onSupabaseError(`Message Send Failed: ${msg}`);
+      try {
+        alert('Message Send Failed: ' + msg);
+      } catch {
+        // Ignore if alerts are blocked by iframe sandbox
+      }
       return;
     }
 
@@ -90,35 +96,57 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
     setIsSending(true);
 
     try {
-      // 1 & 2. Generate realistic cover sentence using last 5 cover_messages & 4s timeout fallback
-      const coverMessage = await generateMchatCoverMessage(secretPayload, last5Covers);
+      // Safe Gemini cover masking (never blocks sending, 4s max + silent fallback)
+      const generatedCoverText = await generateMchatCoverMessage(
+        rawSecretText,
+        last5Covers
+      );
 
-      // 3. Immediately save both strings to permanent Supabase storage
+      // Exact database insert into public.messages without optimistic fake messages
       const { data, error } = await supabase
         .from('messages')
         .insert([
           {
             sender_email: cleanSender,
             recipient_email: cleanRecipient,
-            cover_message: coverMessage,
-            secret_payload: secretPayload,
+            cover_message: generatedCoverText,
+            secret_payload: rawSecretText,
           },
         ])
-        .select();
+        .select()
+        .single();
 
       if (error) {
-        onSupabaseError(`Supabase error (Send Message): ${error.message}`);
+        onSupabaseError(`Message Send Failed: ${error.message}`);
+        try {
+          alert('Message Send Failed: ' + error.message);
+        } catch {
+          // Ignore if alerts are blocked by iframe sandbox
+        }
         return;
       }
 
-      // 4. Immediately append returned row to UI state
-      if (data && data[0]) {
-        onMessageAppended(data[0] as MchatMessage);
+      if (!data) {
+        const msg = 'No row returned from Supabase insert.';
+        onSupabaseError(`Message Send Failed: ${msg}`);
+        try {
+          alert('Message Send Failed: ' + msg);
+        } catch {
+          // Ignore if alerts are blocked by iframe sandbox
+        }
+        return;
       }
 
+      onMessageAppended(data as MchatMessage);
       setTextInput('');
     } catch (err: any) {
-      onSupabaseError(err?.message || 'Unexpected error while sending message.');
+      const msg = err?.message || 'Unexpected error while sending message.';
+      onSupabaseError(`Message Send Failed: ${msg}`);
+      try {
+        alert('Message Send Failed: ' + msg);
+      } catch {
+        // Ignore if alerts are blocked by iframe sandbox
+      }
     } finally {
       setIsSending(false);
     }

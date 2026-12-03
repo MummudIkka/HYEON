@@ -1,6 +1,7 @@
 import { geminiApiKey } from '../supabaseClient.js';
 
-export const FALLBACK_COVER_MESSAGE = "Got it, let's catch up on that later today.";
+export const FALLBACK_COVER_MESSAGE =
+  "Hey, just checking in—let me know when you're free!";
 
 export async function generateMchatCoverMessage(
   secretPayload: string,
@@ -31,13 +32,29 @@ Hidden note: "${secretPayload}"
 
 Cover sentence:`;
 
-  const controller = new AbortController();
-  const timeoutId = window.setTimeout(() => controller.abort(), 4000);
+  const apiKey = geminiApiKey ? String(geminiApiKey).trim() : '';
+  if (!apiKey) {
+    return FALLBACK_COVER_MESSAGE;
+  }
 
-  try {
-    if (geminiApiKey && String(geminiApiKey).trim().length > 0) {
+  const controller = new AbortController();
+  let timeoutId: number | undefined;
+
+  const timeoutPromise = new Promise<string>((resolve) => {
+    timeoutId = window.setTimeout(() => {
+      try {
+        controller.abort();
+      } catch {
+        // Ignore abort error
+      }
+      resolve(FALLBACK_COVER_MESSAGE);
+    }, 4000);
+  });
+
+  const apiCallPromise = (async (): Promise<string> => {
+    try {
       const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(
-        String(geminiApiKey).trim()
+        apiKey
       )}`;
 
       const response = await fetch(url, {
@@ -53,37 +70,29 @@ Cover sentence:`;
         }),
       });
 
-      if (response.ok) {
-        const json = await response.json();
-        const generated = json?.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
-        if (generated) {
-          return generated.replace(/^["']|["']$/g, '').trim() || FALLBACK_COVER_MESSAGE;
-        }
+      if (!response.ok) {
+        return FALLBACK_COVER_MESSAGE;
       }
-    }
 
-    // Secondary server-side endpoint backup within the same 4-second timeout budget
-    const serverRes = await fetch('/api/gemini/generate-cover', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      signal: controller.signal,
-      body: JSON.stringify({
-        secretPayload,
-        recentCovers: last5,
-      }),
-    });
-
-    if (serverRes.ok) {
-      const serverJson = await serverRes.json();
-      if (serverJson?.coverText && typeof serverJson.coverText === 'string') {
-        return serverJson.coverText.trim() || FALLBACK_COVER_MESSAGE;
+      const json = await response.json();
+      const generated = json?.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
+      if (!generated) {
+        return FALLBACK_COVER_MESSAGE;
       }
-    }
 
-    return FALLBACK_COVER_MESSAGE;
+      return generated.replace(/^["']|["']$/g, '').trim() || FALLBACK_COVER_MESSAGE;
+    } catch {
+      return FALLBACK_COVER_MESSAGE;
+    }
+  })();
+
+  try {
+    return await Promise.race([apiCallPromise, timeoutPromise]);
   } catch {
     return FALLBACK_COVER_MESSAGE;
   } finally {
-    window.clearTimeout(timeoutId);
+    if (timeoutId !== undefined) {
+      window.clearTimeout(timeoutId);
+    }
   }
 }

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AuthScreen } from './components/AuthScreen';
 import { ChatWindow } from './components/ChatWindow';
 import { ContactsSidebar } from './components/ContactsSidebar';
@@ -43,7 +43,8 @@ export default function App() {
       : 'Missing Vite environment keys: set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY.'
   );
 
-  const me = currentUser ? currentUser.email.trim().toLowerCase() : '';
+  const userPressedBackRef = useRef(false);
+  const myEmail = currentUser ? currentUser.email.trim().toLowerCase() : '';
 
   const mergeMessages = useCallback((incoming: MchatMessage[]) => {
     setMessages((prev) => {
@@ -64,13 +65,13 @@ export default function App() {
     });
   }, []);
 
-  const fetchAllMessages = useCallback(async () => {
-    if (!me || !isDbConfigured) return;
+  const fetchAllMyMessages = useCallback(async () => {
+    if (!myEmail || !isDbConfigured) return;
 
     const { data, error } = await supabase
       .from('messages')
       .select('*')
-      .or(`sender_email.ilike.${me},recipient_email.ilike.${me}`)
+      .or(`sender_email.eq.${myEmail},recipient_email.eq.${myEmail}`)
       .order('created_at', { ascending: true });
 
     if (error) {
@@ -81,31 +82,25 @@ export default function App() {
     if (Array.isArray(data)) {
       mergeMessages(data as MchatMessage[]);
     }
-  }, [me, mergeMessages]);
+  }, [myEmail, mergeMessages]);
 
-  // Permanent history sync: immediate fetch + 2.5s interval + Supabase Realtime subscription
+  // Permanent history sync: immediate fetch + every 2 seconds + Realtime INSERT subscription
   useEffect(() => {
-    if (!me || !isDbConfigured) return;
+    if (!myEmail || !isDbConfigured) return;
 
-    fetchAllMessages();
+    fetchAllMyMessages();
 
     const intervalId = window.setInterval(() => {
-      fetchAllMessages();
-    }, 2500);
+      fetchAllMyMessages();
+    }, 2000);
 
     const channel = supabase
-      .channel('mchat-messages-live')
+      .channel('public:messages')
       .on(
         'postgres_changes',
         { event: 'INSERT', schema: 'public', table: 'messages' },
-        (payload) => {
-          const row = payload?.new as MchatMessage | undefined;
-          if (!row) return;
-          const s = String(row.sender_email || '').trim().toLowerCase();
-          const r = String(row.recipient_email || '').trim().toLowerCase();
-          if (s === me || r === me) {
-            mergeMessages([row]);
-          }
+        () => {
+          fetchAllMyMessages();
         }
       )
       .subscribe((_status, err) => {
@@ -118,15 +113,15 @@ export default function App() {
       window.clearInterval(intervalId);
       supabase.removeChannel(channel);
     };
-  }, [me, fetchAllMessages, mergeMessages]);
+  }, [myEmail, fetchAllMyMessages]);
 
   const contacts: MchatContact[] = useMemo(() => {
-    if (!me) return [];
+    if (!myEmail) return [];
     const map = new Map<string, MchatContact>();
 
     for (const email of manualContacts) {
       const clean = email.trim().toLowerCase();
-      if (clean && clean !== me) {
+      if (clean && clean !== myEmail) {
         map.set(clean, {
           email: clean,
           lastCoverMessage: '',
@@ -139,8 +134,8 @@ export default function App() {
     for (const msg of messages) {
       const s = String(msg.sender_email || '').trim().toLowerCase();
       const r = String(msg.recipient_email || '').trim().toLowerCase();
-      const partner = s === me ? r : r === me ? s : '';
-      if (!partner || !partner.endsWith('@gmail.com')) continue;
+      const partner = s === myEmail ? r : r === myEmail ? s : '';
+      if (!partner || partner === myEmail) continue;
 
       const ms = msg.created_at ? new Date(msg.created_at).getTime() : 0;
       const timeLabel = msg.created_at
@@ -164,19 +159,28 @@ export default function App() {
     return Array.from(map.values()).sort(
       (a, b) => b.lastCreatedAtMs - a.lastCreatedAtMs
     );
-  }, [me, messages, manualContacts]);
+  }, [myEmail, messages, manualContacts]);
+
+  // Automatically open the latest active conversation when messages arrive for a user with no open chat
+  useEffect(() => {
+    if (!myEmail || activeChatEmail || userPressedBackRef.current) return;
+    if (contacts.length > 0) {
+      setActiveChatEmail(contacts[0].email);
+    }
+  }, [myEmail, activeChatEmail, contacts]);
 
   const activeMessages = useMemo(() => {
-    if (!me || !activeChatEmail) return [];
+    if (!myEmail || !activeChatEmail) return [];
     const partner = activeChatEmail.trim().toLowerCase();
     return messages.filter((msg) => {
       const s = String(msg.sender_email || '').trim().toLowerCase();
       const r = String(msg.recipient_email || '').trim().toLowerCase();
-      return (s === me && r === partner) || (s === partner && r === me);
+      return (s === myEmail && r === partner) || (s === partner && r === myEmail);
     });
-  }, [me, activeChatEmail, messages]);
+  }, [myEmail, activeChatEmail, messages]);
 
   const handleAuthSuccess = (user: MchatUser) => {
+    userPressedBackRef.current = false;
     setCurrentUser(user);
     setErrorToast(
       isDbConfigured
@@ -186,6 +190,7 @@ export default function App() {
   };
 
   const handleLogout = () => {
+    userPressedBackRef.current = false;
     localStorage.removeItem('mchat_user');
     setCurrentUser(null);
     setMessages([]);
@@ -193,11 +198,22 @@ export default function App() {
     setActiveChatEmail(null);
   };
 
+  const handleSelectContact = (email: string) => {
+    userPressedBackRef.current = false;
+    setActiveChatEmail(email.trim().toLowerCase());
+  };
+
   const handleStartNewChat = (email: string) => {
     const clean = email.trim().toLowerCase();
     if (!clean.endsWith('@gmail.com')) return;
+    userPressedBackRef.current = false;
     setManualContacts((prev) => (prev.includes(clean) ? prev : [clean, ...prev]));
     setActiveChatEmail(clean);
+  };
+
+  const handleBackToContacts = () => {
+    userPressedBackRef.current = true;
+    setActiveChatEmail(null);
   };
 
   return (
@@ -220,7 +236,7 @@ export default function App() {
           <ContactsSidebar
             contacts={contacts}
             activeChatEmail={activeChatEmail}
-            onSelectContact={(email) => setActiveChatEmail(email)}
+            onSelectContact={handleSelectContact}
             onStartNewChat={handleStartNewChat}
             hideOnMobile={Boolean(activeChatEmail)}
           />
@@ -229,7 +245,7 @@ export default function App() {
             currentUser={currentUser}
             activeChatEmail={activeChatEmail}
             messages={activeMessages}
-            onBackToContacts={() => setActiveChatEmail(null)}
+            onBackToContacts={handleBackToContacts}
             onMessageAppended={(msg) => mergeMessages([msg])}
             onSupabaseError={(msg) => setErrorToast(msg)}
           />
