@@ -38,3 +38,55 @@
   animation: micro-pulse 1.5s cubic-bezier(0.4, 0, 0.6, 1) infinite;
 }
 
+.font-condensed {
+  font-family: 'Barlow Condensed', 'Arial Narrow', 'Impact', sans-serif;
+}
+
+.fold-canvas-bg {
+  background-color: #e4e5e7;
+  background-image:
+    radial-gradient(circle at 50% 25%, rgba(255, 255, 255, 0.55), rgba(203, 213, 225, 0.25) 75%),
+    linear-gradient(to right, rgba(30, 41, 59, 0.055) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(30, 41, 59, 0.055) 1px, transparent 1px);
+  background-size: 100% 100%, 28px 28px, 28px 28px;
+}
+
+.font-drift-display {
+  font-family: 'Bitter', Georgia, serif;
+}
+
+.font-drift-body {
+  font-family: 'Red Hat Text', 'Plus Jakarta Sans', -apple-system, sans-serif;
+}
+
+.font-drift-mono {
+  font-family: 'Spline Sans Mono', 'JetBrains Mono', ui-monospace, monospace;
+}
+
+.drift-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 4px;
+  border-radius: 9999px;
+  outline: none;
+}
+
+.drift-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 9999px;
+  background: #d4532b;
+  border: 2px solid #f5ebe4;
+  cursor: pointer;
+}
+
+.drift-slider::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border-radius: 9999px;
+  background: #d4532b;
+  border: 2px solid #f5ebe4;
+  cursor: pointer;
+}

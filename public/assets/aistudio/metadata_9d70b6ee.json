@@ -1,0 +1,6 @@
+{
+  "name": "Drift — Ephemeral Stream",
+  "description": "An ephemeral studio messaging stream with progressive visual decay and organic side-thread branching.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

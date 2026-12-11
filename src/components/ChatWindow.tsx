@@ -1,13 +1,27 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, Eye, EyeOff, Loader2, Lock, Send } from 'lucide-react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  ArrowLeft,
+  Eye,
+  EyeOff,
+  Heart,
+  Loader2,
+  Lock,
+  MousePointerClick,
+  Send,
+  ThumbsUp,
+} from 'lucide-react';
 import { isDbConfigured, supabase } from '../supabaseClient.js';
-import { MchatMessage, MchatUser } from '../types';
+import { MchatMessage, MchatUser, RevealRuleConfig } from '../types';
 import { generateMchatCoverMessage } from '../utils/geminiCover';
 
 interface ChatWindowProps {
   currentUser: MchatUser;
   activeChatEmail: string | null;
   messages: MchatMessage[];
+  revealRule: RevealRuleConfig;
+  showSecurityControls?: boolean;
+  onSecretKeywordInput?: (text: string) => boolean;
+  onOpenRevealRule: () => void;
   onBackToContacts: () => void;
   onMessageAppended: (msg: MchatMessage) => void;
   onSupabaseError: (message: string) => void;
@@ -17,6 +31,10 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
   currentUser,
   activeChatEmail,
   messages,
+  revealRule,
+  showSecurityControls = true,
+  onSecretKeywordInput,
+  onOpenRevealRule,
   onBackToContacts,
   onMessageAppended,
   onSupabaseError,
@@ -25,55 +43,200 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
   const [hideMessage, setHideMessage] = useState(false);
   const [isSending, setIsSending] = useState(false);
   const [revealedMap, setRevealedMap] = useState<Record<string, boolean>>({});
+  const [likedMap, setLikedMap] = useState<Record<string, boolean>>({});
+
   const timersRef = useRef<Record<string, number>>({});
+  const holdTimersRef = useRef<Record<string, number>>({});
+  const tapStateRef = useRef<Record<string, { count: number; lastTapMs: number }>>({});
+  const timestampTapRef = useRef<Record<string, { count: number; lastTapMs: number }>>({});
   const scrollAnchorRef = useRef<HTMLDivElement>(null);
 
   const me = currentUser.email.trim().toLowerCase();
 
   useEffect(() => {
     const timers = timersRef.current;
+    const holdTimers = holdTimersRef.current;
     return () => {
       Object.values(timers).forEach((id) => window.clearTimeout(id));
+      Object.values(holdTimers).forEach((id) => window.clearTimeout(id));
     };
   }, []);
+
+  // Clear ephemeral reveals when switching chats or changing reveal rules
+  useEffect(() => {
+    Object.values(timersRef.current).forEach((id) => window.clearTimeout(id));
+    Object.values(holdTimersRef.current).forEach((id) => window.clearTimeout(id));
+    timersRef.current = {};
+    holdTimersRef.current = {};
+    tapStateRef.current = {};
+    timestampTapRef.current = {};
+    setRevealedMap({});
+    setLikedMap({});
+  }, [activeChatEmail, revealRule.triggerType, revealRule.requiredCount]);
 
   useEffect(() => {
     scrollAnchorRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages.length, activeChatEmail]);
 
-  const handleToggleSecret = (msgId: string) => {
+  const hideSecret = useCallback((msgId: string) => {
+    if (timersRef.current[msgId]) {
+      window.clearTimeout(timersRef.current[msgId]);
+      delete timersRef.current[msgId];
+    }
     setRevealedMap((prev) => {
-      const isOpen = Boolean(prev[msgId]);
+      if (!prev[msgId]) return prev;
+      const next = { ...prev };
+      delete next[msgId];
+      return next;
+    });
+    setLikedMap((prev) => {
+      if (!prev[msgId]) return prev;
+      const next = { ...prev };
+      delete next[msgId];
+      return next;
+    });
+  }, []);
+
+  const revealSecret = useCallback(
+    (msgId: string) => {
       if (timersRef.current[msgId]) {
         window.clearTimeout(timersRef.current[msgId]);
         delete timersRef.current[msgId];
       }
 
-      if (isOpen) {
-        const next = { ...prev };
-        delete next[msgId];
-        return next;
+      setRevealedMap((prev) => ({ ...prev, [msgId]: true }));
+
+      if (revealRule.revealDurationMs > 0) {
+        timersRef.current[msgId] = window.setTimeout(() => {
+          hideSecret(msgId);
+        }, revealRule.revealDurationMs);
+      }
+    },
+    [revealRule.revealDurationMs, hideSecret]
+  );
+
+  const handleMessageTap = useCallback(
+    (msgId: string) => {
+      if (revealRule.triggerType === 'like_reaction') {
+        // Also support quick double-tap on the bubble itself to like & reveal
+        const now = Date.now();
+        const prevTap = tapStateRef.current[msgId];
+        const count = prevTap && now - prevTap.lastTapMs < 450 ? prevTap.count + 1 : 1;
+        tapStateRef.current[msgId] = { count, lastTapMs: now };
+        if (count >= 2) {
+          tapStateRef.current[msgId] = { count: 0, lastTapMs: 0 };
+          setLikedMap((prev) => {
+            const nextLiked = !prev[msgId];
+            if (nextLiked) {
+              revealSecret(msgId);
+            } else {
+              hideSecret(msgId);
+            }
+            return { ...prev, [msgId]: nextLiked };
+          });
+        }
+        return;
       }
 
-      timersRef.current[msgId] = window.setTimeout(() => {
-        setRevealedMap((curr) => {
-          const updated = { ...curr };
-          delete updated[msgId];
-          return updated;
-        });
-        delete timersRef.current[msgId];
-      }, 6000);
+      if (revealRule.triggerType !== 'multi_click' && revealRule.triggerType !== 'double_click') {
+        return;
+      }
 
-      return { ...prev, [msgId]: true };
-    });
-  };
+      if (revealedMap[msgId]) {
+        hideSecret(msgId);
+        return;
+      }
+
+      const required = revealRule.triggerType === 'double_click' ? 2 : Math.max(1, revealRule.requiredCount);
+      if (required === 1) {
+        revealSecret(msgId);
+        return;
+      }
+
+      const now = Date.now();
+      const prevTap = tapStateRef.current[msgId];
+      const count = prevTap && now - prevTap.lastTapMs < 1500 ? prevTap.count + 1 : 1;
+      tapStateRef.current[msgId] = { count, lastTapMs: now };
+
+      if (count >= required) {
+        tapStateRef.current[msgId] = { count: 0, lastTapMs: 0 };
+        revealSecret(msgId);
+      }
+    },
+    [revealRule, revealedMap, revealSecret, hideSecret]
+  );
+
+  const handleLikeToggle = useCallback(
+    (msgId: string) => {
+      setLikedMap((prev) => {
+        const nextLiked = !prev[msgId];
+        if (nextLiked) {
+          revealSecret(msgId);
+        } else {
+          hideSecret(msgId);
+        }
+        return { ...prev, [msgId]: nextLiked };
+      });
+    },
+    [revealSecret, hideSecret]
+  );
+
+  const handleHoldStart = useCallback(
+    (msgId: string) => {
+      if (revealRule.triggerType !== 'long_press') return;
+      if (holdTimersRef.current[msgId]) {
+        window.clearTimeout(holdTimersRef.current[msgId]);
+      }
+      holdTimersRef.current[msgId] = window.setTimeout(() => {
+        delete holdTimersRef.current[msgId];
+        if (revealedMap[msgId]) {
+          hideSecret(msgId);
+        } else {
+          revealSecret(msgId);
+        }
+      }, Math.max(350, revealRule.holdMs || 1200));
+    },
+    [revealRule.triggerType, revealRule.holdMs, revealedMap, revealSecret, hideSecret]
+  );
+
+  const handleHoldEnd = useCallback((msgId: string) => {
+    if (holdTimersRef.current[msgId]) {
+      window.clearTimeout(holdTimersRef.current[msgId]);
+      delete holdTimersRef.current[msgId];
+    }
+  }, []);
+
+  const handleTimestampTap = useCallback(
+    (msgId: string) => {
+      if (revealRule.triggerType !== 'timestamp_click') return;
+      if (revealedMap[msgId]) {
+        hideSecret(msgId);
+        return;
+      }
+      const required = Math.max(1, revealRule.requiredCount);
+      const now = Date.now();
+      const prevTap = timestampTapRef.current[msgId];
+      const count = prevTap && now - prevTap.lastTapMs < 1500 ? prevTap.count + 1 : 1;
+      timestampTapRef.current[msgId] = { count, lastTapMs: now };
+      if (count >= required) {
+        timestampTapRef.current[msgId] = { count: 0, lastTapMs: 0 };
+        revealSecret(msgId);
+      }
+    },
+    [revealRule.triggerType, revealRule.requiredCount, revealedMap, revealSecret, hideSecret]
+  );
 
   const handleSend = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!activeChatEmail || isSending) return;
-
     const rawSecretText = textInput.trim();
     if (!rawSecretText) return;
+
+    if (onSecretKeywordInput?.(rawSecretText)) {
+      setTextInput('');
+      return;
+    }
+
+    if (!activeChatEmail || isSending) return;
 
     if (!isDbConfigured) {
       const msg = 'Missing VITE_SUPABASE_URL or VITE_SUPABASE_ANON_KEY.';
@@ -88,18 +251,24 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
 
     const cleanSender = currentUser.email.trim().toLowerCase();
     const cleanRecipient = activeChatEmail.trim().toLowerCase();
-    const last5Covers = messages
-      .slice(-5)
-      .map((m) => m.cover_message)
-      .filter((c): c is string => Boolean(c && c.trim()));
+    const recentHistory = messages
+      .slice(-12)
+      .filter((m) => Boolean(m.cover_message && m.cover_message.trim()))
+      .map((m) => ({
+        role: (String(m.sender_email).trim().toLowerCase() === cleanSender
+          ? 'me'
+          : 'them') as 'me' | 'them',
+        text: m.cover_message.trim(),
+      }));
 
     setIsSending(true);
 
     try {
-      // Safe Gemini cover masking (never blocks sending, 4s max + silent fallback)
+      // Context-continuous Gemini cover masking
       const generatedCoverText = await generateMchatCoverMessage(
         rawSecretText,
-        last5Covers
+        recentHistory,
+        currentUser.gemini_api_key
       );
 
       // Exact database insert into public.messages without optimistic fake messages
@@ -189,22 +358,41 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
             <h2 className="text-sm font-semibold text-white truncate font-mono">
               {activeChatEmail}
             </h2>
-            <p className="text-[11px] text-slate-400">
-              Tap any bubble to reveal secret for 6s
+            <p className="text-[11px] text-slate-400 truncate">
+              {showSecurityControls ? revealRule.summary : 'Messages synced via Supabase'}
             </p>
           </div>
         </div>
 
-        <span className="text-xs font-mono text-slate-400 tabular-nums shrink-0">
-          {messages.length} {messages.length === 1 ? 'message' : 'messages'}
-        </span>
+        <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
+          {showSecurityControls && (
+            <button
+              type="button"
+              onClick={onOpenRevealRule}
+              title="Customize how hidden messages open or appear"
+              className="min-h-[36px] px-2.5 sm:px-3 py-1 rounded-full border border-white/15 bg-white/5 hover:bg-white/10 text-xs font-medium text-slate-200 flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <MousePointerClick className="w-3.5 h-3.5 text-purple-300 shrink-0" />
+              <span className="hidden sm:inline">Reveal Rule</span>
+              <span className="sm:hidden">Rule</span>
+            </button>
+          )}
+
+          <span className="hidden lg:inline text-xs font-mono text-slate-400 tabular-nums shrink-0">
+            {messages.length} {messages.length === 1 ? 'message' : 'messages'}
+          </span>
+        </div>
       </div>
 
-      <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-3">
+      <div className="flex-1 overflow-y-auto overflow-x-hidden p-4 sm:p-6 space-y-3">
         {messages.length === 0 ? (
           <div className="h-full flex items-center justify-center text-center p-6">
-            <p className="text-sm text-slate-400 max-w-sm">
-              No messages with <span className="font-mono text-slate-300">{activeChatEmail}</span> yet. Send a message below.
+            <p className="text-sm max-w-sm text-slate-400">
+              No messages with{' '}
+              <span className="font-mono text-slate-300">
+                {activeChatEmail}
+              </span>{' '}
+              yet. Send a message below.
             </p>
           </div>
         ) : (
@@ -212,6 +400,9 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
             const msgId = String(msg.id);
             const isSent = String(msg.sender_email).trim().toLowerCase() === me;
             const isRevealed = Boolean(revealedMap[msgId]);
+            const isLiked = Boolean(likedMap[msgId]);
+            const isLikeMode = revealRule.triggerType === 'like_reaction';
+            const LikeIcon = revealRule.likeIcon === 'thumbsup' ? ThumbsUp : Heart;
             const timeLabel = msg.created_at
               ? new Date(msg.created_at).toLocaleTimeString([], {
                   hour: '2-digit',
@@ -225,40 +416,74 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
                 className={`flex w-full ${isSent ? 'justify-end' : 'justify-start'}`}
               >
                 <div className={`flex flex-col max-w-[82%] sm:max-w-[68%] ${isSent ? 'items-end' : 'items-start'}`}>
-                  <button
-                    type="button"
-                    onClick={() => handleToggleSecret(msgId)}
-                    className={`text-left px-4 py-2.5 rounded-2xl transition-all duration-200 cursor-pointer select-text ${
-                      isSent
-                        ? 'bg-[#3b1d6e] text-white rounded-br-sm'
-                        : 'bg-[#1e232d] text-slate-200 rounded-bl-sm'
-                    } ${
-                      isRevealed
-                        ? 'ring-2 ring-purple-400 shadow-[0_0_22px_rgba(168,85,247,0.45)]'
-                        : 'hover:brightness-110'
-                    }`}
-                  >
-                    {isRevealed ? (
-                      <div className="space-y-1">
-                        <div className="flex items-center gap-1.5 text-[11px] font-mono text-purple-200">
-                          <Lock className="w-3 h-3" />
-                          <span>Secret payload (6s)</span>
+                  <div className={`flex items-end gap-2 ${isSent ? 'flex-row-reverse' : 'flex-row'}`}>
+                    <button
+                      type="button"
+                      onClick={() => handleMessageTap(msgId)}
+                      onPointerDown={() => handleHoldStart(msgId)}
+                      onPointerUp={() => handleHoldEnd(msgId)}
+                      onPointerLeave={() => handleHoldEnd(msgId)}
+                      onPointerCancel={() => handleHoldEnd(msgId)}
+                      className={`text-left px-4 py-2.5 rounded-2xl transition-all duration-200 cursor-pointer select-text ${
+                        isSent
+                          ? 'bg-[#3b1d6e] text-white rounded-br-sm'
+                          : 'bg-[#1e232d] text-slate-200 rounded-bl-sm'
+                      } ${
+                        isRevealed
+                          ? 'ring-2 ring-purple-400 shadow-[0_0_22px_rgba(168,85,247,0.45)]'
+                          : 'hover:brightness-110'
+                      }`}
+                    >
+                      {isRevealed ? (
+                        <div className="space-y-1">
+                          <div className="flex items-center gap-1.5 text-[11px] font-mono text-purple-200">
+                            <Lock className="w-3 h-3" />
+                            <span>
+                              Secret payload
+                              {revealRule.revealDurationMs > 0
+                                ? ` (${Math.round(revealRule.revealDurationMs / 1000)}s)`
+                                : ''}
+                            </span>
+                          </div>
+                          <p className="text-sm leading-relaxed whitespace-pre-wrap break-words text-white">
+                            {msg.secret_payload}
+                          </p>
                         </div>
-                        <p className="text-sm leading-relaxed whitespace-pre-wrap break-words text-white">
-                          {msg.secret_payload}
+                      ) : (
+                        <p className="text-sm leading-relaxed whitespace-pre-wrap break-words">
+                          {msg.cover_message}
                         </p>
-                      </div>
-                    ) : (
-                      <p className="text-sm leading-relaxed whitespace-pre-wrap break-words">
-                        {msg.cover_message}
-                      </p>
+                      )}
+                    </button>
+
+                    {isLikeMode && (
+                      <button
+                        type="button"
+                        onClick={() => handleLikeToggle(msgId)}
+                        aria-label={isLiked ? 'Unlike message' : 'Like message'}
+                        className={`min-h-[34px] min-w-[34px] rounded-full border flex items-center justify-center transition-all cursor-pointer shrink-0 ${
+                          isLiked
+                            ? 'bg-rose-500/20 border-rose-400/70 text-rose-400 shadow-[0_0_12px_rgba(244,63,94,0.35)] scale-105'
+                            : 'bg-[#121620] border-white/10 text-slate-400 hover:text-rose-300 hover:border-rose-400/40'
+                        }`}
+                      >
+                        <LikeIcon className={`w-4 h-4 ${isLiked ? 'fill-current' : ''}`} />
+                      </button>
                     )}
-                  </button>
+                  </div>
 
                   {timeLabel && (
-                    <span className="text-[11px] font-mono text-slate-500 mt-1 px-1 tabular-nums">
+                    <button
+                      type="button"
+                      onClick={() => handleTimestampTap(msgId)}
+                      className={`text-[11px] font-mono text-slate-500 mt-1 px-1 tabular-nums ${
+                        revealRule.triggerType === 'timestamp_click'
+                          ? 'hover:text-purple-300 cursor-pointer'
+                          : 'cursor-default'
+                      }`}
+                    >
                       {timeLabel}
-                    </span>
+                    </button>
                   )}
                 </div>
               </div>

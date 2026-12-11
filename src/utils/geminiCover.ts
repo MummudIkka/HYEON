@@ -1,42 +1,54 @@
-import { geminiApiKey } from '../supabaseClient.js';
+export interface CoverHistoryTurn {
+  role: 'me' | 'them';
+  text: string;
+}
 
-export const FALLBACK_COVER_MESSAGE =
-  "Hey, just checking in—let me know when you're free!";
+const VARIED_FALLBACK_LINES = [
+  'Yeah sounds good, let me finish up here first.',
+  'Wait did you end up grabbing food yet?',
+  'Almost done with my part, give me like 10 mins.',
+  'Honestly today flew by, I still have two things left.',
+  'Cool, send me the details whenever you get a sec.',
+  'Haha fair enough, we can figure it out later.',
+  'Just got back, traffic was way slower than usual.',
+  'Works for me, just let me know before you head out.',
+];
+
+function pickNonRepeatingFallback(recentTexts: string[]): string {
+  const lowerRecent = new Set(recentTexts.map((t) => t.trim().toLowerCase()));
+  const candidates = VARIED_FALLBACK_LINES.filter(
+    (line) => !lowerRecent.has(line.trim().toLowerCase())
+  );
+  const pool = candidates.length > 0 ? candidates : VARIED_FALLBACK_LINES;
+  return pool[Math.floor(Math.random() * pool.length)];
+}
 
 export async function generateMchatCoverMessage(
   secretPayload: string,
-  recentCovers: string[]
+  recentHistoryOrCovers: CoverHistoryTurn[] | string[],
+  userApiKey?: string
 ): Promise<string> {
-  const last5 = recentCovers
-    .filter((c) => typeof c === 'string' && c.trim().length > 0)
-    .slice(-5);
+  const recentHistory: CoverHistoryTurn[] = [];
+  const recentTexts: string[] = [];
 
-  const historyContext =
-    last5.length > 0
-      ? `Last 5 cover messages in this chat (continue naturally from these without repeating or shifting topics abruptly):\n${last5
-          .map((msg, idx) => `${idx + 1}. "${msg}"`)
-          .join('\n')}`
-      : 'No prior messages in this chat yet. Start a casual, completely ordinary daily conversation.';
-
-  const prompt = `You are a cover-text writer for a private messaging app.
-Rewrite the hidden note's conversational weight and urgency into ONE completely ordinary, realistic everyday text message (about coffee, schedules, errands, traffic, work, or food) that continues the conversation below naturally.
-STRICT RULES:
-- NEVER mention, hint at, or echo any words, codes, numbers, names, or topics from the hidden note.
-- Do not repeat any previous sentence structure.
-- Output ONLY the single plain cover sentence with no quotes or extra commentary.
-
-${historyContext}
-
-Hidden note length: ${secretPayload.length} characters.
-Hidden note: "${secretPayload}"
-
-Cover sentence:`;
-
-  const apiKey = geminiApiKey ? String(geminiApiKey).trim() : '';
-  if (!apiKey) {
-    return FALLBACK_COVER_MESSAGE;
+  for (const item of recentHistoryOrCovers) {
+    if (typeof item === 'string') {
+      const clean = item.trim();
+      if (clean) {
+        recentHistory.push({ role: 'them', text: clean });
+        recentTexts.push(clean);
+      }
+    } else if (item && typeof item.text === 'string' && item.text.trim()) {
+      const clean = item.text.trim();
+      recentHistory.push({
+        role: item.role === 'me' ? 'me' : 'them',
+        text: clean,
+      });
+      recentTexts.push(clean);
+    }
   }
 
+  const trimmedHistory = recentHistory.slice(-12);
   const controller = new AbortController();
   let timeoutId: number | undefined;
 
@@ -47,49 +59,49 @@ Cover sentence:`;
       } catch {
         // Ignore abort error
       }
-      resolve(FALLBACK_COVER_MESSAGE);
-    }, 4000);
+      resolve(pickNonRepeatingFallback(recentTexts));
+    }, 25000);
   });
 
   const apiCallPromise = (async (): Promise<string> => {
+    const response = await fetch('/api/gemini/generate-cover', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal: controller.signal,
+      body: JSON.stringify({
+        secretPayload,
+        recentHistory: trimmedHistory,
+        recentCovers: recentTexts.slice(-12),
+        userApiKey: userApiKey?.trim() || undefined,
+      }),
+    });
+
+    const rawText = await response.text();
+    let json: any = null;
     try {
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(
-        apiKey
-      )}`;
-
-      const response = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        signal: controller.signal,
-        body: JSON.stringify({
-          contents: [
-            {
-              parts: [{ text: prompt }],
-            },
-          ],
-        }),
-      });
-
-      if (!response.ok) {
-        return FALLBACK_COVER_MESSAGE;
-      }
-
-      const json = await response.json();
-      const generated = json?.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
-      if (!generated) {
-        return FALLBACK_COVER_MESSAGE;
-      }
-
-      return generated.replace(/^["']|["']$/g, '').trim() || FALLBACK_COVER_MESSAGE;
+      json = JSON.parse(rawText);
     } catch {
-      return FALLBACK_COVER_MESSAGE;
+      throw new Error(`Cover generation failed (HTTP ${response.status}).`);
     }
+
+    if (!response.ok) {
+      throw new Error(json?.error || `Cover generation failed (HTTP ${response.status}).`);
+    }
+
+    const generated =
+      typeof json?.coverText === 'string' ? json.coverText.trim() : '';
+    if (!generated) {
+      return pickNonRepeatingFallback(recentTexts);
+    }
+
+    return (
+      generated.replace(/^["']|["']$/g, '').trim() ||
+      pickNonRepeatingFallback(recentTexts)
+    );
   })();
 
   try {
     return await Promise.race([apiCallPromise, timeoutPromise]);
-  } catch {
-    return FALLBACK_COVER_MESSAGE;
   } finally {
     if (timeoutId !== undefined) {
       window.clearTimeout(timeoutId);
