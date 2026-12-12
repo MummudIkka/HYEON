@@ -1,7 +1,17 @@
 import express, { type Request, type Response } from 'express';
 import dotenv from 'dotenv';
 import path from 'path';
-import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
+import type { GoogleGenAI, ThinkingLevel } from '@google/genai';
+
+type GenAiModule = typeof import('@google/genai');
+let genAiModulePromise: Promise<GenAiModule> | null = null;
+
+function loadGenAiModule(): Promise<GenAiModule> {
+  if (!genAiModulePromise) {
+    genAiModulePromise = import('@google/genai');
+  }
+  return genAiModulePromise;
+}
 
 dotenv.config();
 
@@ -32,13 +42,14 @@ const PORT = Number.isFinite(cliPort)
 
 app.use(express.json());
 
-function getGeminiClient(userApiKey?: unknown): GoogleGenAI | null {
+async function getGeminiClient(userApiKey?: unknown): Promise<GoogleGenAI | null> {
   const customKey = typeof userApiKey === 'string' ? userApiKey.trim() : '';
   if (!customKey || customKey === 'MY_GEMINI_API_KEY' || customKey.length < 8) {
     return null;
   }
 
-  return new GoogleGenAI({
+  const { GoogleGenAI: GoogleGenAIClass } = await loadGenAiModule();
+  return new GoogleGenAIClass({
     apiKey: customKey,
     httpOptions: {
       headers: {
@@ -81,6 +92,25 @@ function extractGeminiErrorMessage(err: any, fallback: string): string {
   return raw;
 }
 
+function getClientSafeErrorStatus(err: any): number {
+  const status = Number(err?.status || err?.code || 0);
+  const msg = String(err?.message || '').toLowerCase();
+  if (
+    status === 400 ||
+    status === 401 ||
+    status === 403 ||
+    msg.includes('api key') ||
+    msg.includes('api_key') ||
+    msg.includes('permission')
+  ) {
+    return 400;
+  }
+  if (status === 429 || msg.includes('quota') || msg.includes('rate limit')) {
+    return 429;
+  }
+  return 500;
+}
+
 function stripJsonCodeFence(raw: string): string {
   return raw
     .trim()
@@ -94,10 +124,11 @@ async function generateWithModelFallback(
   contents: string,
   baseConfig: Record<string, any>
 ): Promise<{ text: string; modelUsed: string }> {
+  const { ThinkingLevel: ThinkingLevelEnum } = await loadGenAiModule();
   const candidates: Array<{ model: string; thinkingLevel?: ThinkingLevel }> = [
-    { model: 'gemini-4-hydrogen', thinkingLevel: ThinkingLevel.LOW },
+    { model: 'gemini-4-hydrogen', thinkingLevel: ThinkingLevelEnum.LOW },
     { model: 'gemini-2.5-flash' },
-    { model: 'gemini-3.5-flash-lite', thinkingLevel: ThinkingLevel.MINIMAL },
+    { model: 'gemini-3.5-flash-lite', thinkingLevel: ThinkingLevelEnum.MINIMAL },
   ];
 
   let lastError: any = null;
@@ -163,7 +194,7 @@ app.post('/api/gemini/generate-cover', async (req: Request, res: Response) => {
       return;
     }
 
-    const client = getGeminiClient(userApiKey);
+    const client = await getGeminiClient(userApiKey);
     if (!client) {
       res.status(400).json({
         error:
@@ -257,7 +288,7 @@ STRICT RULES:
       .trim();
 
     if (!coverText) {
-      res.status(502).json({ error: 'Gemini returned an empty cover response.' });
+      res.status(500).json({ error: 'Gemini returned an empty cover response.' });
       return;
     }
 
@@ -268,7 +299,9 @@ STRICT RULES:
     });
   } catch (error: any) {
     console.error('Error generating cover text:', error);
-    res.status(502).json({ error: extractGeminiErrorMessage(error, 'Failed to generate cover text') });
+    res
+      .status(getClientSafeErrorStatus(error))
+      .json({ error: extractGeminiErrorMessage(error, 'Failed to generate cover text') });
   }
 });
 
@@ -281,7 +314,7 @@ app.post('/api/gemini/generate-camouflage', async (req: Request, res: Response) 
       return;
     }
 
-    const client = getGeminiClient(userApiKey);
+    const client = await getGeminiClient(userApiKey);
     if (!client) {
       res.status(400).json({
         error:
@@ -325,12 +358,12 @@ CRITICAL SANDBOX & EXECUTION RULES:
       (!html.toLowerCase().includes('<!doctype html') &&
         !html.toLowerCase().includes('<html'))
     ) {
-      res.status(502).json({ error: 'Gemini did not return valid HTML output.' });
+      res.status(500).json({ error: 'Gemini did not return valid HTML output.' });
       return;
     }
 
     if (!html.includes('UNLOCK_MCHAT')) {
-      res.status(502).json({
+      res.status(422).json({
         error:
           'Generated camouflage missed the UNLOCK_MCHAT trigger. Please try again or clarify the secret unlock gesture.',
       });
@@ -352,7 +385,7 @@ CRITICAL SANDBOX & EXECUTION RULES:
     });
   } catch (error: any) {
     console.error('Error generating camouflage protocol:', error);
-    res.status(502).json({
+    res.status(getClientSafeErrorStatus(error)).json({
       error: extractGeminiErrorMessage(error, 'Failed to generate camouflage protocol'),
     });
   }
@@ -367,7 +400,7 @@ app.post('/api/gemini/parse-reveal-rule', async (req: Request, res: Response) =>
       return;
     }
 
-    const client = getGeminiClient(userApiKey);
+    const client = await getGeminiClient(userApiKey);
     if (!client) {
       res.status(400).json({
         error:
@@ -375,6 +408,8 @@ app.post('/api/gemini/parse-reveal-rule', async (req: Request, res: Response) =>
       });
       return;
     }
+
+    const { Type } = await loadGenAiModule();
 
     const systemInstruction = `You convert a user's natural-language rule for how hidden messages in a chat app should be opened/revealed into a structured JSON configuration.
 
@@ -493,7 +528,9 @@ DEFAULTS:
     });
   } catch (error: any) {
     console.error('Error parsing reveal rule:', error);
-    res.status(502).json({ error: extractGeminiErrorMessage(error, 'Failed to parse reveal rule') });
+    res
+      .status(getClientSafeErrorStatus(error))
+      .json({ error: extractGeminiErrorMessage(error, 'Failed to parse reveal rule') });
   }
 });
 
@@ -506,7 +543,7 @@ app.post('/api/gemini/parse-controls-rule', async (req: Request, res: Response) 
       return;
     }
 
-    const client = getGeminiClient(userApiKey);
+    const client = await getGeminiClient(userApiKey);
     if (!client) {
       res.status(400).json({
         error:
@@ -514,6 +551,8 @@ app.post('/api/gemini/parse-controls-rule', async (req: Request, res: Response) 
       });
       return;
     }
+
+    const { Type } = await loadGenAiModule();
 
     const systemInstruction = `You convert a user's natural-language instruction for hiding and revealing the "Reveal Rule" and "Security Camouflage" buttons into a structured JSON configuration.
 
@@ -618,7 +657,7 @@ RULES:
     });
   } catch (error: any) {
     console.error('Error parsing controls hide rule:', error);
-    res.status(502).json({
+    res.status(getClientSafeErrorStatus(error)).json({
       error: extractGeminiErrorMessage(error, 'Failed to parse controls visibility rule'),
     });
   }

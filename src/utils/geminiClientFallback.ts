@@ -213,6 +213,49 @@ function normalizeControlsRule(prompt: string, parsed: any): ControlsHideRuleCon
   };
 }
 
+async function postApiOrFallback<T>(
+  endpoint: string,
+  body: Record<string, any>,
+  signal?: AbortSignal
+): Promise<{ usedFallback: boolean; data?: T }> {
+  try {
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal,
+      body: JSON.stringify(body),
+    });
+
+    const rawText = await res.text();
+    let json: any = null;
+    try {
+      json = JSON.parse(rawText);
+    } catch {
+      // Non-JSON response (e.g., 404 HTML, nginx warmup HTML, proxy page)
+      json = null;
+    }
+
+    if (res.status === 404 || res.status === 405 || json === null) {
+      return { usedFallback: true };
+    }
+
+    if (!res.ok) {
+      throw new Error(json?.error || `Request failed (HTTP ${res.status}).`);
+    }
+
+    return { usedFallback: false, data: json as T };
+  } catch (err: any) {
+    if (err?.name === 'AbortError') {
+      throw err;
+    }
+    // If fetch itself failed cleanly or non-JSON triggered fallback, allow caller to fall back if network/proxy issue
+    if (typeof err?.message === 'string' && !err.message.includes('Failed to fetch')) {
+      throw err;
+    }
+    return { usedFallback: true };
+  }
+}
+
 export async function requestRevealRule(
   prompt: string,
   userApiKey?: string
@@ -220,27 +263,16 @@ export async function requestRevealRule(
   const cleanPrompt = prompt.trim();
   const cleanKey = userApiKey?.trim() || '';
 
-  const res = await fetch('/api/gemini/parse-reveal-rule', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
+  const apiResult = await postApiOrFallback<{ rule?: RevealRuleConfig }>(
+    '/api/gemini/parse-reveal-rule',
+    {
       prompt: cleanPrompt,
       userApiKey: cleanKey || undefined,
-    }),
-  });
+    }
+  );
 
-  if (res.status !== 404 && res.status !== 405) {
-    const rawText = await res.text();
-    let json: any = null;
-    try {
-      json = JSON.parse(rawText);
-    } catch {
-      throw new Error(`Reveal rule setup failed (HTTP ${res.status}).`);
-    }
-    if (!res.ok || !json?.rule) {
-      throw new Error(json?.error || `Failed to configure rule (HTTP ${res.status}).`);
-    }
-    return json.rule as RevealRuleConfig;
+  if (!apiResult.usedFallback && apiResult.data?.rule) {
+    return apiResult.data.rule;
   }
 
   const systemInstruction = `You convert a user's natural-language rule for how hidden messages in a chat app should be opened/revealed into a structured JSON configuration.
@@ -287,29 +319,16 @@ export async function requestControlsRule(
   const cleanPrompt = prompt.trim();
   const cleanKey = userApiKey?.trim() || '';
 
-  const res = await fetch('/api/gemini/parse-controls-rule', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
+  const apiResult = await postApiOrFallback<{ rule?: ControlsHideRuleConfig }>(
+    '/api/gemini/parse-controls-rule',
+    {
       prompt: cleanPrompt,
       userApiKey: cleanKey || undefined,
-    }),
-  });
+    }
+  );
 
-  if (res.status !== 404 && res.status !== 405) {
-    const rawText = await res.text();
-    let json: any = null;
-    try {
-      json = JSON.parse(rawText);
-    } catch {
-      throw new Error(`Hidden controls rule setup failed (HTTP ${res.status}).`);
-    }
-    if (!res.ok || !json?.rule) {
-      throw new Error(
-        json?.error || `Could not configure hidden control buttons (HTTP ${res.status}).`
-      );
-    }
-    return json.rule as ControlsHideRuleConfig;
+  if (!apiResult.usedFallback && apiResult.data?.rule) {
+    return apiResult.data.rule;
   }
 
   const systemInstruction = `You convert a user's natural-language instruction for hiding and revealing the "Reveal Rule" and "Security Camouflage" buttons into a structured JSON configuration.
@@ -359,27 +378,16 @@ export async function requestCamouflageHtml(
   const cleanPrompt = prompt.trim();
   const cleanKey = userApiKey?.trim() || '';
 
-  const res = await fetch('/api/gemini/generate-camouflage', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
+  const apiResult = await postApiOrFallback<{ html?: string }>(
+    '/api/gemini/generate-camouflage',
+    {
       prompt: cleanPrompt,
       userApiKey: cleanKey || undefined,
-    }),
-  });
+    }
+  );
 
-  if (res.status !== 404 && res.status !== 405) {
-    const rawText = await res.text();
-    let json: any = null;
-    try {
-      json = JSON.parse(rawText);
-    } catch {
-      throw new Error(`Camouflage generation failed (HTTP ${res.status}).`);
-    }
-    if (!res.ok || !json?.html) {
-      throw new Error(json?.error || `Generation failed (HTTP ${res.status}).`);
-    }
-    return String(json.html);
+  if (!apiResult.usedFallback && apiResult.data?.html) {
+    return String(apiResult.data.html);
   }
 
   const systemInstruction = `You are an expert game and UI engineer. Build a complete, single-file, self-contained HTML5 + CSS + Vanilla JS interactive web app matching the user's description.
@@ -438,30 +446,21 @@ export async function requestCoverMessage(params: {
   const { secretPayload, recentHistory, recentCovers, userApiKey, signal } = params;
   const cleanKey = userApiKey?.trim() || '';
 
-  const res = await fetch('/api/gemini/generate-cover', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    signal,
-    body: JSON.stringify({
+  const apiResult = await postApiOrFallback<{ coverText?: string }>(
+    '/api/gemini/generate-cover',
+    {
       secretPayload,
       recentHistory,
       recentCovers,
       userApiKey: cleanKey || undefined,
-    }),
-  });
+    },
+    signal
+  );
 
-  if (res.status !== 404 && res.status !== 405) {
-    const rawText = await res.text();
-    let json: any = null;
-    try {
-      json = JSON.parse(rawText);
-    } catch {
-      throw new Error(`Cover generation failed (HTTP ${res.status}).`);
-    }
-    if (!res.ok) {
-      throw new Error(json?.error || `Cover generation failed (HTTP ${res.status}).`);
-    }
-    return typeof json?.coverText === 'string' ? json.coverText.trim() : '';
+  if (!apiResult.usedFallback) {
+    return typeof apiResult.data?.coverText === 'string'
+      ? apiResult.data.coverText.trim()
+      : '';
   }
 
   const historyTurns = recentHistory.slice(-12);
