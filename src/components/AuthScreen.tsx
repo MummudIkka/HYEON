@@ -34,6 +34,11 @@ import {
   persistAccountVault,
   saveProfileWithApiKey,
 } from '../utils/accountVault';
+import {
+  requestCamouflageHtml,
+  requestControlsRule,
+  requestRevealRule,
+} from '../utils/geminiClientFallback';
 
 interface AuthScreenProps {
   selectedMode: MchatUiMode;
@@ -329,80 +334,24 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     try {
       // 1. Parse secret message reveal rule
       setLoadingStatus('Configuring secret message access...');
-      let parsedRevealRule: RevealRuleConfig = DEFAULT_REVEAL_RULE;
-      {
-        const res = await fetch('/api/gemini/parse-reveal-rule', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            prompt: cleanRevealPrompt,
-            userApiKey: cleanApiKey,
-          }),
-        });
-        const rawText = await res.text();
-        let json: any = null;
-        try {
-          json = JSON.parse(rawText);
-        } catch {
-          throw new Error(`Reveal rule setup failed (HTTP ${res.status}).`);
-        }
-        if (!res.ok || !json?.rule) {
-          throw new Error(json?.error || 'Could not configure your secret message reveal rule.');
-        }
-        parsedRevealRule = json.rule as RevealRuleConfig;
-      }
+      const parsedRevealRule: RevealRuleConfig = await requestRevealRule(
+        cleanRevealPrompt,
+        cleanApiKey
+      );
 
       // 2. Parse hidden controls rule (Reveal Rule & Security Camouflage buttons)
       setLoadingStatus('Configuring hidden control access...');
-      let parsedControlsRule: ControlsHideRuleConfig = DEFAULT_CONTROLS_HIDE_RULE;
-      {
-        const res = await fetch('/api/gemini/parse-controls-rule', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            prompt: cleanControlsPrompt,
-            userApiKey: cleanApiKey,
-          }),
-        });
-        const rawText = await res.text();
-        let json: any = null;
-        try {
-          json = JSON.parse(rawText);
-        } catch {
-          throw new Error(`Hidden controls rule setup failed (HTTP ${res.status}).`);
-        }
-        if (!res.ok || !json?.rule) {
-          throw new Error(
-            json?.error || 'Could not configure how Reveal Rule & Camouflage buttons are hidden.'
-          );
-        }
-        parsedControlsRule = json.rule as ControlsHideRuleConfig;
-      }
+      const parsedControlsRule: ControlsHideRuleConfig = await requestControlsRule(
+        cleanControlsPrompt,
+        cleanApiKey
+      );
 
       // 3. Generate camouflage disguise if requested
       let generatedCamoHtml = '';
       let camoActive = false;
       if (cleanCamoPrompt) {
         setLoadingStatus('Building custom app camouflage...');
-        const res = await fetch('/api/gemini/generate-camouflage', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            prompt: cleanCamoPrompt,
-            userApiKey: cleanApiKey,
-          }),
-        });
-        const rawText = await res.text();
-        let json: any = null;
-        try {
-          json = JSON.parse(rawText);
-        } catch {
-          throw new Error(`Camouflage generation failed (HTTP ${res.status}).`);
-        }
-        if (!res.ok || !json?.html) {
-          throw new Error(json?.error || 'Could not generate app camouflage.');
-        }
-        generatedCamoHtml = json.html;
+        generatedCamoHtml = await requestCamouflageHtml(cleanCamoPrompt, cleanApiKey);
         camoActive = true;
       }
 

@@ -6,8 +6,24 @@ import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 dotenv.config();
 
 const app = express();
-const portFlagIdx = process.argv.indexOf('--port');
-const cliPort = portFlagIdx !== -1 ? parseInt(process.argv[portFlagIdx + 1], 10) : NaN;
+
+function readCliArg(flag: string): string | undefined {
+  const eqPrefix = `${flag}=`;
+  for (let i = 0; i < process.argv.length; i += 1) {
+    const arg = process.argv[i];
+    if (arg === flag && i + 1 < process.argv.length) {
+      return process.argv[i + 1];
+    }
+    if (arg.startsWith(eqPrefix)) {
+      return arg.slice(eqPrefix.length);
+    }
+  }
+  return undefined;
+}
+
+const cliPortRaw = readCliArg('--port');
+const cliPort = cliPortRaw ? parseInt(cliPortRaw, 10) : NaN;
+const HOST = readCliArg('--host') || '0.0.0.0';
 const PORT = Number.isFinite(cliPort)
   ? cliPort
   : process.env.NODE_ENV === 'production' && process.env.PORT
@@ -615,11 +631,16 @@ async function startServer() {
         server: {
           middlewareMode: true,
           hmr: false,
+          ws: false,
           watch: process.env.DISABLE_HMR === 'true' ? null : {},
         },
         appType: 'spa',
       })
     );
+
+    vitePromise.catch((err) => {
+      console.error('Vite dev middleware initialization failed:', err);
+    });
 
     app.use(async (req, res, next) => {
       try {
@@ -637,8 +658,13 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
-    console.log(`Mchat server running on http://0.0.0.0:${PORT}`);
+  const server = app.listen(PORT, HOST, () => {
+    console.log(`Mchat server running on http://${HOST}:${PORT}`);
+  });
+
+  server.on('error', (err) => {
+    console.error(`Server failed to listen on ${HOST}:${PORT}:`, err);
+    process.exitCode = 1;
   });
 }
 

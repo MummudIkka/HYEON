@@ -10,6 +10,7 @@ import {
   X,
 } from 'lucide-react';
 import { DEFAULT_REVEAL_RULE, RevealRuleConfig } from '../types';
+import { requestRevealRule } from '../utils/geminiClientFallback';
 
 interface RevealRuleModalProps {
   isOpen: boolean;
@@ -88,30 +89,7 @@ export const RevealRuleModal: React.FC<RevealRuleModalProps> = ({
     setIsApplying(true);
 
     try {
-      const response = await fetch('/api/gemini/parse-reveal-rule', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          prompt: cleanPrompt,
-          userApiKey: userApiKey?.trim() || undefined,
-        }),
-      });
-
-      const rawText = await response.text();
-      let json: any = null;
-      try {
-        json = JSON.parse(rawText);
-      } catch {
-        throw new Error(
-          `Server returned non-JSON response (HTTP ${response.status}). Please try again.`
-        );
-      }
-
-      if (!response.ok || !json?.rule) {
-        throw new Error(json?.error || `Failed to configure rule (HTTP ${response.status}).`);
-      }
-
-      const nextRule = json.rule as RevealRuleConfig;
+      const nextRule = await requestRevealRule(cleanPrompt, userApiKey);
       localStorage.setItem('mchat_reveal_rule', JSON.stringify(nextRule));
       onSaveRule(nextRule);
       onClose();

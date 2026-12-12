@@ -11,6 +11,10 @@ import {
 } from 'lucide-react';
 
 import { ControlsHideRuleConfig } from '../types';
+import {
+  requestCamouflageHtml,
+  requestControlsRule,
+} from '../utils/geminiClientFallback';
 
 interface SecurityCamouflageModalProps {
   isOpen: boolean;
@@ -94,34 +98,13 @@ export const SecurityCamouflageModal: React.FC<SecurityCamouflageModalProps> = (
     setIsGenerating(true);
 
     try {
-      const response = await fetch('/api/gemini/generate-camouflage', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          prompt: cleanPrompt,
-          userApiKey: userApiKey?.trim() || undefined,
-        }),
-      });
-
-      const rawText = await response.text();
-      let json: any = null;
-      try {
-        json = JSON.parse(rawText);
-      } catch {
-        throw new Error(
-          `Server returned non-JSON response (HTTP ${response.status}). Please try again.`
-        );
-      }
-
-      if (!response.ok || !json?.html) {
-        throw new Error(json?.error || `Generation failed (HTTP ${response.status}).`);
-      }
+      const html = await requestCamouflageHtml(cleanPrompt, userApiKey);
 
       localStorage.setItem('mchat_camouflage_prompt', cleanPrompt);
-      localStorage.setItem('mchat_custom_camouflage_html', json.html);
+      localStorage.setItem('mchat_custom_camouflage_html', html);
       localStorage.setItem('mchat_camouflage_active', 'true');
 
-      onActivated(json.html, cleanPrompt);
+      onActivated(html, cleanPrompt);
     } catch (err: any) {
       setErrorMsg(err?.message || 'Failed to generate security camouflage protocol.');
     } finally {
@@ -297,26 +280,9 @@ export const SecurityCamouflageModal: React.FC<SecurityCamouflageModalProps> = (
                   setIsUpdatingControls(true);
                   setControlsMessage(null);
                   try {
-                    const res = await fetch('/api/gemini/parse-controls-rule', {
-                      method: 'POST',
-                      headers: { 'Content-Type': 'application/json' },
-                      body: JSON.stringify({
-                        prompt: controlsPrompt.trim(),
-                        userApiKey: userApiKey?.trim() || undefined,
-                      }),
-                    });
-                    const rawText = await res.text();
-                    let json: any = null;
-                    try {
-                      json = JSON.parse(rawText);
-                    } catch {
-                      throw new Error(`Rule update failed (HTTP ${res.status}).`);
-                    }
-                    if (!res.ok || !json?.rule) {
-                      throw new Error(json?.error || 'Could not update button visibility rule.');
-                    }
-                    onSaveControlsRule(json.rule as ControlsHideRuleConfig);
-                    setControlsMessage(`Updated: ${json.rule.summary}`);
+                    const rule = await requestControlsRule(controlsPrompt.trim(), userApiKey);
+                    onSaveControlsRule(rule);
+                    setControlsMessage(`Updated: ${rule.summary}`);
                   } catch (err: any) {
                     setControlsMessage(err?.message || 'Failed to update rule.');
                   } finally {

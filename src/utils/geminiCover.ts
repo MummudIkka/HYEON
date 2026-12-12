@@ -1,7 +1,6 @@
-export interface CoverHistoryTurn {
-  role: 'me' | 'them';
-  text: string;
-}
+import { CoverHistoryTurn, requestCoverMessage } from './geminiClientFallback';
+
+export type { CoverHistoryTurn };
 
 const VARIED_FALLBACK_LINES = [
   'Yeah sounds good, let me finish up here first.',
@@ -64,32 +63,14 @@ export async function generateMchatCoverMessage(
   });
 
   const apiCallPromise = (async (): Promise<string> => {
-    const response = await fetch('/api/gemini/generate-cover', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+    const generated = await requestCoverMessage({
+      secretPayload,
+      recentHistory: trimmedHistory,
+      recentCovers: recentTexts.slice(-12),
+      userApiKey,
       signal: controller.signal,
-      body: JSON.stringify({
-        secretPayload,
-        recentHistory: trimmedHistory,
-        recentCovers: recentTexts.slice(-12),
-        userApiKey: userApiKey?.trim() || undefined,
-      }),
     });
 
-    const rawText = await response.text();
-    let json: any = null;
-    try {
-      json = JSON.parse(rawText);
-    } catch {
-      throw new Error(`Cover generation failed (HTTP ${response.status}).`);
-    }
-
-    if (!response.ok) {
-      throw new Error(json?.error || `Cover generation failed (HTTP ${response.status}).`);
-    }
-
-    const generated =
-      typeof json?.coverText === 'string' ? json.coverText.trim() : '';
     if (!generated) {
       return pickNonRepeatingFallback(recentTexts);
     }
