@@ -35,7 +35,7 @@ async function callGeminiRestWithUserKey(
     );
   }
 
-  const models = ['gemini-2.5-flash', 'gemini-2.5-flash-lite'];
+  const models = ['gemini-4-hydrogen', 'gemini-3.5-flash-lite'];
   const toolAttempts = payload.useGoogleSearch ? [true, false] : [false];
   let lastError: Error | null = null;
 
@@ -104,14 +104,20 @@ async function callGeminiRestWithUserKey(
         (typeof json?.error?.message === 'string' && json.error.message.trim()) ||
         `Gemini API failed (HTTP ${res.status}).`;
 
-      // Do not retry on invalid key, auth, or quota errors
+      // Do not retry on invalid key, auth, or quota errors (unless error is specifically model availability)
       if (res.status === 400 || res.status === 401 || res.status === 403 || res.status === 429) {
         const lower = errMsg.toLowerCase();
+        const isModelUnavailable =
+          lower.includes('no longer available') ||
+          lower.includes('not found') ||
+          lower.includes('not supported') ||
+          lower.includes('deprecated');
         if (
-          res.status !== 400 ||
-          lower.includes('api key') ||
-          lower.includes('permission') ||
-          lower.includes('quota')
+          !isModelUnavailable &&
+          (res.status !== 400 ||
+            lower.includes('api key') ||
+            lower.includes('permission') ||
+            lower.includes('quota'))
         ) {
           throw new Error(errMsg);
         }

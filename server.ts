@@ -127,7 +127,6 @@ async function generateWithModelFallback(
   const { ThinkingLevel: ThinkingLevelEnum } = await loadGenAiModule();
   const candidates: Array<{ model: string; thinkingLevel?: ThinkingLevel }> = [
     { model: 'gemini-4-hydrogen', thinkingLevel: ThinkingLevelEnum.LOW },
-    { model: 'gemini-2.5-flash' },
     { model: 'gemini-3.5-flash-lite', thinkingLevel: ThinkingLevelEnum.MINIMAL },
   ];
 
