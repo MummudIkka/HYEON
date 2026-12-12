@@ -441,10 +441,23 @@ export async function requestCoverMessage(params: {
   recentHistory: CoverHistoryTurn[];
   recentCovers: string[];
   userApiKey?: string;
+  maskingPersona?: string;
+  senderLabel?: string;
+  partnerLabel?: string;
   signal?: AbortSignal;
 }): Promise<string> {
-  const { secretPayload, recentHistory, recentCovers, userApiKey, signal } = params;
+  const {
+    secretPayload,
+    recentHistory,
+    recentCovers,
+    userApiKey,
+    maskingPersona,
+    senderLabel,
+    partnerLabel,
+    signal,
+  } = params;
   const cleanKey = userApiKey?.trim() || '';
+  const cleanPersona = maskingPersona?.trim() || '';
 
   const apiResult = await postApiOrFallback<{ coverText?: string }>(
     '/api/gemini/generate-cover',
@@ -453,6 +466,9 @@ export async function requestCoverMessage(params: {
       recentHistory,
       recentCovers,
       userApiKey: cleanKey || undefined,
+      maskingPersona: cleanPersona || undefined,
+      senderLabel: senderLabel?.trim() || undefined,
+      partnerLabel: partnerLabel?.trim() || undefined,
     },
     signal
   );
@@ -463,7 +479,7 @@ export async function requestCoverMessage(params: {
       : '';
   }
 
-  const historyTurns = recentHistory.slice(-12);
+  const historyTurns = recentHistory.slice(-24);
   const recentTextsList = historyTurns
     .map((t) => `[${t.role === 'me' ? 'ME' : 'THEM'}]: ${t.text}`)
     .join('\n');
@@ -473,17 +489,36 @@ export async function requestCoverMessage(params: {
   );
   const lengthBucket =
     secretPayload.trim().length > 90
-      ? 'medium-long (14-26 words)'
+      ? 'medium-long (14-28 words)'
       : secretPayload.trim().length > 35
-      ? 'medium (8-16 words)'
-      : 'short (4-11 words)';
+      ? 'medium (8-18 words)'
+      : 'short (4-12 words)';
 
-  const systemInstruction = `You write completely realistic everyday text messages between two friends or coworkers. Output ONLY the single next plain-text message from [ME] matching the conversation flow without repeating any prior phrases and completely ignoring the literal meaning/words of the hidden note.`;
+  const personaLower = cleanPersona.toLowerCase();
+  const isClassmatePersona =
+    /\b(classmate|class\s*mate|school|college|uni|university|student|lecture|study|notes|homework|campus|semester)\b/.test(
+      personaLower
+    );
+
+  const personaNote = cleanPersona
+    ? `USER-DEFINED RELATIONSHIP & PERSONA: "${cleanPersona}" (${senderLabel || 'User'} is [ME], ${partnerLabel || 'Contact'} is [THEM]). Stay 100% in this exact persona.${
+        isClassmatePersona
+          ? ' Naturally include sending, attaching, or sharing class notes, notebook photos, study sheets, PDFs, or lecture summaries whenever fitting.'
+          : ''
+      }`
+    : 'Two real everyday friends/coworkers texting naturally.';
+
+  const systemInstruction = `You write hyper-realistic, continuous everyday text messages in an ongoing chat.
+${personaNote}
+RULES:
+1. Read ALL previous masked messages in the transcript carefully to track the ongoing story, questions, and promises, and continue that exact story naturally without resetting or repeating phrases.
+2. Output ONLY the single next plain-text message from [ME].
+3. COMPLETELY IGNORE the actual words/meaning of the hidden note—match ONLY length (${lengthBucket}) and urgency (${isUrgent ? 'time-sensitive' : 'casual'}).`;
 
   const promptContent =
     historyTurns.length > 0
-      ? `CONVERSATION TRANSCRIPT:\n${recentTextsList}\n\nLatest speaker: [${lastTurn.role === 'me' ? 'ME' : 'THEM'}].\nProfile: ${lengthBucket}, tone=${isUrgent ? 'time-sensitive' : 'casual'}.\nHidden note (IGNORE literal meaning): "${secretPayload}"\n\nWrite ONLY the next realistic text from [ME]:`
-      : `New conversation.\nProfile: ${lengthBucket}, tone=${isUrgent ? 'time-sensitive' : 'casual'}.\nHidden note (IGNORE literal meaning): "${secretPayload}"\n\nWrite ONLY one natural opening text message from [ME]:`;
+      ? `PREVIOUSLY MASKED CONVERSATION TRANSCRIPT:\n${recentTextsList}\n\nLatest speaker: [${lastTurn.role === 'me' ? 'ME' : 'THEM'}].\nProfile: ${lengthBucket}, tone=${isUrgent ? 'time-sensitive' : 'casual'}.\nHidden note (IGNORE literal meaning): "${secretPayload}"\n\nWrite ONLY the next continuous, hyper-realistic text from [ME]:`
+      : `No prior messages yet.\nProfile: ${lengthBucket}, tone=${isUrgent ? 'time-sensitive' : 'casual'}.\nHidden note (IGNORE literal meaning): "${secretPayload}"\n\nWrite ONLY one natural, hyper-realistic opening text message from [ME] fitting the persona:`;
 
   const text = await callGeminiRestWithUserKey(cleanKey, {
     systemInstruction,
@@ -491,12 +526,12 @@ export async function requestCoverMessage(params: {
     signal,
   });
 
-  const firstLine =
-    text
-      .split('\n')
-      .map((line) => line.trim())
-      .find(Boolean) || '';
-  return firstLine
+  const combinedLines = text
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .join(' ');
+  return combinedLines
     .replace(/^\[?(ME|THEM|YOU)\]?:\s*/i, '')
     .replace(/^["'`]+|["'`]+$/g, '')
     .trim();

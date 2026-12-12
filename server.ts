@@ -187,7 +187,15 @@ async function generateWithModelFallback(
 
 app.post('/api/gemini/generate-cover', async (req: Request, res: Response) => {
   try {
-    const { secretPayload, recentHistory, recentCovers, userApiKey } = req.body || {};
+    const {
+      secretPayload,
+      recentHistory,
+      recentCovers,
+      userApiKey,
+      maskingPersona,
+      senderLabel,
+      partnerLabel,
+    } = req.body || {};
 
     if (!secretPayload || typeof secretPayload !== 'string') {
       res.status(400).json({ error: 'secretPayload is required' });
@@ -203,10 +211,10 @@ app.post('/api/gemini/generate-cover', async (req: Request, res: Response) => {
       return;
     }
 
-    // Build chronological speaker-attributed transcript (up to last 12 turns)
+    // Build chronological speaker-attributed transcript (up to last 24 turns for full story continuity)
     const historyTurns: Array<{ role: 'ME' | 'THEM'; text: string }> = [];
     if (Array.isArray(recentHistory) && recentHistory.length > 0) {
-      for (const item of recentHistory.slice(-12)) {
+      for (const item of recentHistory.slice(-24)) {
         if (item && typeof item.text === 'string' && item.text.trim()) {
           historyTurns.push({
             role: item.role === 'me' ? 'ME' : 'THEM',
@@ -215,7 +223,7 @@ app.post('/api/gemini/generate-cover', async (req: Request, res: Response) => {
         }
       }
     } else if (Array.isArray(recentCovers)) {
-      for (const line of recentCovers.slice(-12)) {
+      for (const line of recentCovers.slice(-24)) {
         if (typeof line === 'string' && line.trim()) {
           historyTurns.push({ role: 'THEM', text: line.trim() });
         }
@@ -228,61 +236,124 @@ app.post('/api/gemini/generate-cover', async (req: Request, res: Response) => {
     );
     const lengthBucket =
       secretPayload.trim().length > 90
-        ? 'medium-long (14-26 words)'
+        ? 'medium-long (14-28 words)'
         : secretPayload.trim().length > 35
-        ? 'medium (8-16 words)'
-        : 'short (4-11 words)';
+        ? 'medium (8-18 words)'
+        : 'short (4-12 words)';
+
+    const cleanPersona =
+      typeof maskingPersona === 'string' && maskingPersona.trim()
+        ? maskingPersona.trim()
+        : '';
+    const personaLower = cleanPersona.toLowerCase();
+    const isClassmatePersona =
+      /\b(classmate|class\s*mate|school|college|uni|university|student|lecture|study|notes|homework|campus|semester)\b/.test(
+        personaLower
+      );
+    const isTeacherPersona =
+      /\b(teacher|professor|prof|instructor|lecturer|tutor|faculty|mentor|dean)\b/.test(
+        personaLower
+      );
+    const isRelativePersona =
+      /\b(uncle|aunt|relative|cousin|family|brother|sister|mom|dad|grandpa|grandma|nephew|niece)\b/.test(
+        personaLower
+      );
+
+    const cleanSenderName =
+      typeof senderLabel === 'string' && senderLabel.trim() ? senderLabel.trim() : 'User';
+    const cleanPartnerName =
+      typeof partnerLabel === 'string' && partnerLabel.trim() ? partnerLabel.trim() : 'Contact';
 
     const lastTurn = historyTurns[historyTurns.length - 1];
     const recentTextsList = historyTurns.map((t) => `[${t.role}]: ${t.text}`).join('\n');
 
-    const starterTopics = [
-      'picking up dinner or lunch plans',
-      'a class assignment, slide deck, or meeting update',
-      'weekend hangout timing or movie/coffee plans',
-      'traffic, commute, or running an errand',
-      'a game, show, or music recommendation',
-      'groceries or splitting a bill',
-    ];
+    const personaStarterPool = isClassmatePersona
+      ? [
+          'asking if they copied down the last two slides from today’s lecture and offering to send your notes',
+          'sharing the cleaned-up math/biology class notes and checking what chapter is on Friday’s quiz',
+          'sending a quick note summary from 3rd period and asking about tonight’s homework problem #4',
+          'checking if they got the lab sheet PDF you uploaded to the shared folder',
+        ]
+      : isTeacherPersona
+      ? [
+          'following up on yesterday’s assignment rubric and checking if page 2 needs clarification',
+          'sharing a quick note about tomorrow’s class schedule and extra review questions',
+          'asking whether they received the updated syllabus reading list and practice worksheet',
+        ]
+      : isRelativePersona
+      ? [
+          'checking in on everyone at home and asking what time dinner/the weekend visit starts',
+          'asking whether they need anything picked up on the way over this weekend',
+          'following up about a family photo, recipe, or cousin’s update from earlier this week',
+        ]
+      : [
+          'picking up dinner or lunch plans',
+          'a class assignment, slide deck, or meeting update',
+          'weekend hangout timing or coffee plans',
+          'traffic, commute, or running an errand',
+          'groceries or splitting a bill',
+        ];
+
     const topicHint =
-      starterTopics[
-        Math.abs(secretPayload.length * 13 + Date.now()) % starterTopics.length
+      personaStarterPool[
+        Math.abs(secretPayload.length * 13 + Date.now()) % personaStarterPool.length
       ];
 
-    const systemPrompt = `You write completely realistic, natural everyday text messages between two real friends or coworkers.
-Your job is to output the NEXT single text message sent by [ME] in an ongoing real chat.
+    const personaDirective = cleanPersona
+      ? `USER-DEFINED RELATIONSHIP & MASKING PERSONA:
+"${cleanPersona}"
+(${cleanSenderName} is [ME], messaging ${cleanPartnerName} who is [THEM].)
+- Stay 100% faithful to this exact relationship, voice, vocabulary, and everyday world across every single message.
+${
+  isClassmatePersona
+    ? '- CLASSMATE REALISM & NOTES: Sound like a genuine school/college classmate texting on their phone (natural casual phrasing, specific subjects/periods/pages). Whenever it fits naturally into the ongoing thread, include sending, attaching, sharing, or asking about class notes, notebook photos, study sheets, PDFs, or shared doc links (e.g., "just sent over the bio notes from 4th period, lmk if page 2 is blurry" or "uploading the chem formula sheet now"). Make note-sharing feel organic and progressive—if notes were offered earlier, follow up on them!'
+    : isTeacherPersona
+    ? '- TEACHER REALISM: Keep the tone authentically academic yet natural for messaging (assignments, grading feedback, office hours, reading pages, handouts, quiz prep) without sounding stiff or robotic.'
+    : isRelativePersona
+    ? '- FAMILY/RELATIVE REALISM: Keep the tone warm, conversational, and authentically familial (checking on family members, weekend plans, home errands, food/recipes, travel updates).'
+    : '- Stay deeply grounded in this exact persona’s realistic daily situations, specifics, and texting rhythm.'
+}`
+      : `PERSONA:
+Two real everyday acquaintances/friends (${cleanSenderName} as [ME], ${cleanPartnerName} as [THEM]) texting naturally.`;
+
+    const systemPrompt = `You write hyper-realistic, natural everyday text messages in an ongoing real conversation.
+Your job is to output the NEXT single text message sent by [ME].
+
+${personaDirective}
 
 STRICT RULES:
-1. CONTINUITY & CORRELATION:
-   - Read the conversation transcript carefully from top to bottom.
-   - Directly connect to and progress the exact topic of the latest message(s).
-   - If [THEM] asked a question or brought something up last, [ME] MUST respond directly to it naturally (answering, agreeing, reacting, or asking a logical follow-up).
-   - If [ME] spoke last (sending two texts in a row), write a natural second follow-up text from [ME] that builds on what [ME] just said—never reply to yourself as if someone else said it.
-   - If the conversation just started (empty transcript), start a casual, natural everyday thread about ${topicHint}.
-2. ZERO REPETITION:
-   - NEVER repeat phrases, greetings, openers, or sentence structures from any prior message in the transcript.
-   - NEVER use generic robotic lines like "just checking in", "let me know when you're free", or "hope you're doing well".
+1. CONTINUOUS STORY & DEEP CONTEXT MEMORY:
+   - Carefully read the ENTIRE previous masked conversation transcript from top to bottom BEFORE writing.
+   - Understand the exact ongoing story: what happened earlier, what was promised (e.g., sending notes, showing up at a time, checking a question, picking something up), and what was just asked or said in the most recent turns.
+   - Your message MUST logically continue and advance that exact same story—like two real humans messaging over minutes/hours, never resetting to random small talk.
+   - If [THEM] asked a question or reacted last, [ME] MUST directly answer, react, or follow up on that exact point.
+   - If [ME] spoke last (sending two or more texts in a row), write a natural consecutive follow-up from [ME] building directly on [ME]'s previous message (e.g., adding a detail, sending the promised notes, clarifying timing)—NEVER answer yourself as if someone else spoke.
+   - Only if the transcript is completely empty, open the story naturally around: ${topicHint}.
+2. HYPER-REALISM & ZERO REPETITION:
+   - Include authentic, mundane real-life specificity (page numbers, period/class names, timestamps, filenames like "ch4_notes.pdf", everyday reactions) matching the persona's real texting habits.
+   - NEVER repeat greetings, phrases, excuses, or sentence templates from earlier in the transcript.
+   - NEVER use robotic AI filler ("just checking in", "hope you're doing well", "let me know if you have questions").
 3. TOTAL SECRECY:
    - You are given a hidden note's conversational weight ONLY (${lengthBucket}, ${isUrgent ? 'slightly time-sensitive tone' : 'relaxed everyday tone'}).
    - COMPLETELY IGNORE the actual words, names, numbers, or literal meaning of the hidden note. Never leak or hint at any word from it.
 4. FORMAT:
-   - Output ONLY the plain text message string (no "[ME]:", no quotes, no options, no bullet points, no markdown).`;
+   - Output ONLY the single plain text message string (no "[ME]:", no quotes, no options, no bullet points, no markdown).`;
 
     const promptContent =
       historyTurns.length > 0
-        ? `CONVERSATION TRANSCRIPT SO FAR:\n${recentTextsList}\n\nLatest speaker: [${lastTurn.role}].\nHidden note conversational profile: ${lengthBucket}, tone=${isUrgent ? 'time-sensitive' : 'casual'}.\nHidden note (IGNORE literal meaning, match ONLY tone/length): "${secretPayload}"\n\nWrite ONLY the single next realistic text message from [ME]:`
-        : `No prior messages in this chat yet.\nHidden note conversational profile: ${lengthBucket}, tone=${isUrgent ? 'time-sensitive' : 'casual'}.\nHidden note (IGNORE literal meaning, match ONLY tone/length): "${secretPayload}"\n\nWrite ONLY one natural opening text message from [ME] about ${topicHint}:`;
+        ? `PREVIOUSLY MASKED CONVERSATION TRANSCRIPT (READ CAREFULLY TO CONTINUE THE EXACT STORY):\n${recentTextsList}\n\nLatest speaker: [${lastTurn.role}].\nHidden note conversational profile: ${lengthBucket}, tone=${isUrgent ? 'time-sensitive' : 'casual'}.\nHidden note (IGNORE literal meaning completely, match ONLY tone/length): "${secretPayload}"\n\nWrite ONLY the next continuous, hyper-realistic text message from [ME]:`
+        : `No prior messages in this chat yet.\nHidden note conversational profile: ${lengthBucket}, tone=${isUrgent ? 'time-sensitive' : 'casual'}.\nHidden note (IGNORE literal meaning completely, match ONLY tone/length): "${secretPayload}"\n\nWrite ONLY one natural, hyper-realistic opening text message from [ME] fitting the persona (${topicHint}):`;
 
     const { text, modelUsed } = await generateWithModelFallback(client, promptContent, {
       systemInstruction: systemPrompt,
     });
 
-    const firstLine =
-      text
-        .split('\n')
-        .map((line) => line.trim())
-        .find(Boolean) || '';
-    const coverText = firstLine
+    const combinedLines = text
+      .split('\n')
+      .map((line) => line.trim())
+      .filter(Boolean)
+      .join(' ');
+    const coverText = combinedLines
       .replace(/^\[?(ME|THEM|YOU)\]?:\s*/i, '')
       .replace(/^["'`]+|["'`]+$/g, '')
       .trim();

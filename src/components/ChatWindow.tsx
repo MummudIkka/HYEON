@@ -6,22 +6,26 @@ import {
   Heart,
   Loader2,
   Lock,
+  MessageSquare,
   MousePointerClick,
   Send,
   ThumbsUp,
 } from 'lucide-react';
 import { isDbConfigured, supabase } from '../supabaseClient.js';
-import { MchatMessage, MchatUser, RevealRuleConfig } from '../types';
+import { ChatMaskingConfig, MchatMessage, MchatUser, RevealRuleConfig } from '../types';
 import { generateMchatCoverMessage } from '../utils/geminiCover';
 
 interface ChatWindowProps {
   currentUser: MchatUser;
   activeChatEmail: string | null;
+  activeChatDisplayName: string;
   messages: MchatMessage[];
   revealRule: RevealRuleConfig;
+  chatMaskingConfig: ChatMaskingConfig;
   showSecurityControls?: boolean;
   onSecretKeywordInput?: (text: string) => boolean;
   onOpenRevealRule: () => void;
+  onOpenMaskingSetup?: () => void;
   onBackToContacts: () => void;
   onMessageAppended: (msg: MchatMessage) => void;
   onSupabaseError: (message: string) => void;
@@ -30,11 +34,14 @@ interface ChatWindowProps {
 export const ChatWindow: React.FC<ChatWindowProps> = ({
   currentUser,
   activeChatEmail,
+  activeChatDisplayName,
   messages,
   revealRule,
+  chatMaskingConfig,
   showSecurityControls = true,
   onSecretKeywordInput,
   onOpenRevealRule,
+  onOpenMaskingSetup,
   onBackToContacts,
   onMessageAppended,
   onSupabaseError,
@@ -252,7 +259,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
     const cleanSender = currentUser.email.trim().toLowerCase();
     const cleanRecipient = activeChatEmail.trim().toLowerCase();
     const recentHistory = messages
-      .slice(-12)
+      .slice(-24)
       .filter((m) => Boolean(m.cover_message && m.cover_message.trim()))
       .map((m) => ({
         role: (String(m.sender_email).trim().toLowerCase() === cleanSender
@@ -264,12 +271,21 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
     setIsSending(true);
 
     try {
-      // Context-continuous Gemini cover masking
-      const generatedCoverText = await generateMchatCoverMessage(
-        rawSecretText,
-        recentHistory,
-        currentUser.gemini_api_key
-      );
+      const generatedCoverText = chatMaskingConfig.enabled
+        ? await generateMchatCoverMessage(
+            rawSecretText,
+            recentHistory,
+            currentUser.gemini_api_key,
+            {
+              maskingPersona: chatMaskingConfig.personaPrompt,
+              senderLabel:
+                currentUser.username ||
+                currentUser.display_name ||
+                'User',
+              partnerLabel: activeChatDisplayName || 'Contact',
+            }
+          )
+        : rawSecretText;
 
       // Exact database insert into public.messages without optimistic fake messages
       const { data, error } = await supabase
@@ -330,7 +346,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
           </div>
           <h2 className="text-base font-semibold text-white">Select an Mchat conversation</h2>
           <p className="text-sm text-slate-400">
-            Choose a contact on the left or enter a Gmail address under New Chat.
+            Choose a contact on the left or enter a person&apos;s name under New Chat.
           </p>
         </div>
       </main>
@@ -351,20 +367,41 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
           </button>
 
           <div className="w-9 h-9 rounded-full bg-[#1e232d] border border-white/10 flex items-center justify-center text-sm font-semibold text-purple-300 shrink-0">
-            {activeChatEmail.charAt(0).toUpperCase()}
+            {(activeChatDisplayName || 'C').charAt(0).toUpperCase()}
           </div>
 
           <div className="min-w-0">
-            <h2 className="text-sm font-semibold text-white truncate font-mono">
-              {activeChatEmail}
+            <h2 className="text-sm font-semibold text-white truncate">
+              {activeChatDisplayName}
             </h2>
             <p className="text-[11px] text-slate-400 truncate">
-              {showSecurityControls ? revealRule.summary : 'Messages synced via Supabase'}
+              {showSecurityControls
+                ? chatMaskingConfig.enabled
+                  ? `${chatMaskingConfig.presetLabel || 'LLM Masked'} · ${revealRule.summary}`
+                  : 'Normal chat (unmasked)'
+                : 'Messages synced via Supabase'}
             </p>
           </div>
         </div>
 
         <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
+          {showSecurityControls && onOpenMaskingSetup && (
+            <button
+              type="button"
+              onClick={onOpenMaskingSetup}
+              title="Configure how messages in this chat are masked"
+              className="min-h-[36px] px-2.5 sm:px-3 py-1 rounded-full border border-white/15 bg-white/5 hover:bg-white/10 text-xs font-medium text-slate-200 flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <MessageSquare className="w-3.5 h-3.5 text-purple-300 shrink-0" />
+              <span className="hidden sm:inline">
+                {chatMaskingConfig.enabled
+                  ? chatMaskingConfig.presetLabel || 'Masking On'
+                  : 'Masking Off'}
+              </span>
+              <span className="sm:hidden">Mask</span>
+            </button>
+          )}
+
           {showSecurityControls && (
             <button
               type="button"
@@ -389,8 +426,8 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
           <div className="h-full flex items-center justify-center text-center p-6">
             <p className="text-sm max-w-sm text-slate-400">
               No messages with{' '}
-              <span className="font-mono text-slate-300">
-                {activeChatEmail}
+              <span className="font-semibold text-slate-200">
+                {activeChatDisplayName}
               </span>{' '}
               yet. Send a message below.
             </p>
@@ -399,9 +436,12 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
           messages.map((msg) => {
             const msgId = String(msg.id);
             const isSent = String(msg.sender_email).trim().toLowerCase() === me;
-            const isRevealed = Boolean(revealedMap[msgId]);
+            const hasHiddenPayload = Boolean(
+              msg.secret_payload && msg.secret_payload !== msg.cover_message
+            );
+            const isRevealed = Boolean(revealedMap[msgId]) && hasHiddenPayload;
             const isLiked = Boolean(likedMap[msgId]);
-            const isLikeMode = revealRule.triggerType === 'like_reaction';
+            const isLikeMode = revealRule.triggerType === 'like_reaction' && hasHiddenPayload;
             const LikeIcon = revealRule.likeIcon === 'thumbsup' ? ThumbsUp : Heart;
             const timeLabel = msg.created_at
               ? new Date(msg.created_at).toLocaleTimeString([], {
@@ -424,14 +464,18 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
                       onPointerUp={() => handleHoldEnd(msgId)}
                       onPointerLeave={() => handleHoldEnd(msgId)}
                       onPointerCancel={() => handleHoldEnd(msgId)}
-                      className={`text-left px-4 py-2.5 rounded-2xl transition-all duration-200 cursor-pointer select-text ${
+                      className={`text-left px-4 py-2.5 rounded-2xl transition-all duration-200 select-text ${
+                        hasHiddenPayload ? 'cursor-pointer' : 'cursor-default'
+                      } ${
                         isSent
                           ? 'bg-[#3b1d6e] text-white rounded-br-sm'
                           : 'bg-[#1e232d] text-slate-200 rounded-bl-sm'
                       } ${
                         isRevealed
                           ? 'ring-2 ring-purple-400 shadow-[0_0_22px_rgba(168,85,247,0.45)]'
-                          : 'hover:brightness-110'
+                          : hasHiddenPayload
+                          ? 'hover:brightness-110'
+                          : ''
                       }`}
                     >
                       {isRevealed ? (
@@ -499,7 +543,13 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
             type="text"
             value={textInput}
             onChange={(e) => setTextInput(e.target.value)}
-            placeholder={hideMessage ? 'Typing concealed message...' : 'Type your secret message...'}
+            placeholder={
+              hideMessage
+                ? 'Typing concealed message...'
+                : chatMaskingConfig.enabled && showSecurityControls
+                ? 'Type your secret message...'
+                : 'Type a message...'
+            }
             disabled={isSending}
             autoComplete="off"
             autoCorrect="off"

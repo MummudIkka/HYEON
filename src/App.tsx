@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AuthScreen } from './components/AuthScreen';
+import { ChatMaskingSetupModal } from './components/ChatMaskingSetupModal';
 import { ChatWindow } from './components/ChatWindow';
 import { ContactsSidebar } from './components/ContactsSidebar';
 import { DriftWorkspace } from './components/DriftWorkspace';
@@ -9,9 +10,11 @@ import { RevealRuleModal } from './components/RevealRuleModal';
 import { SecurityCamouflageModal } from './components/SecurityCamouflageModal';
 import { isDbConfigured, supabase } from './supabaseClient.js';
 import {
+  ChatMaskingConfig,
   ControlsHideRuleConfig,
   DEFAULT_CONTROLS_HIDE_RULE,
   DEFAULT_REVEAL_RULE,
+  KnownPersonProfile,
   MchatAccountVault,
   MchatContact,
   MchatMessage,
@@ -64,14 +67,38 @@ function readStoredControlsHideRule(): ControlsHideRuleConfig {
   return DEFAULT_CONTROLS_HIDE_RULE;
 }
 
+function readStoredChatMaskingConfigs(): Record<string, ChatMaskingConfig> {
+  try {
+    const raw = localStorage.getItem('mchat_chat_masking_configs');
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') {
+        return parsed as Record<string, ChatMaskingConfig>;
+      }
+    }
+  } catch {
+    // Ignore malformed storage entry
+  }
+  return {};
+}
+
 export default function App() {
   const [currentUser, setCurrentUser] = useState<MchatUser | null>(() => readStoredMchatUser());
   const [messages, setMessages] = useState<MchatMessage[]>([]);
   const [manualContacts, setManualContacts] = useState<string[]>([]);
+  const [knownProfiles, setKnownProfiles] = useState<KnownPersonProfile[]>([]);
   const [activeChatEmail, setActiveChatEmail] = useState<string | null>(null);
   const [isQrModalOpen, setIsQrModalOpen] = useState(false);
   const [isCamouflageModalOpen, setIsCamouflageModalOpen] = useState(false);
   const [isRevealRuleModalOpen, setIsRevealRuleModalOpen] = useState(false);
+  const [chatMaskingConfigs, setChatMaskingConfigs] = useState<Record<string, ChatMaskingConfig>>(
+    () => readStoredChatMaskingConfigs()
+  );
+  const [maskingModalState, setMaskingModalState] = useState<{
+    isOpen: boolean;
+    email: string;
+    isEditingExisting: boolean;
+  }>({ isOpen: false, email: '', isEditingExisting: false });
   const [uiMode, setUiMode] = useState<MchatUiMode>(() => {
     const saved = localStorage.getItem('mchat_ui_mode');
     return saved === 'drift' ? 'drift' : 'normal';
@@ -177,6 +204,14 @@ export default function App() {
       localStorage.setItem('mchat_custom_camouflage_html', vault.camouflageHtml);
     }
 
+    if (vault.chatMaskingConfigs && typeof vault.chatMaskingConfigs === 'object') {
+      setChatMaskingConfigs(vault.chatMaskingConfigs);
+      localStorage.setItem(
+        'mchat_chat_masking_configs',
+        JSON.stringify(vault.chatMaskingConfigs)
+      );
+    }
+
     const active = Boolean(vault.camouflageActive && vault.camouflageHtml);
     setIsCamouflageActive(active);
     localStorage.setItem('mchat_camouflage_active', active ? 'true' : 'false');
@@ -199,6 +234,7 @@ export default function App() {
         camouflagePrompt: overrides.camouflagePrompt ?? camouflagePrompt,
         camouflageHtml: overrides.camouflageHtml ?? savedCamouflageHtml,
         camouflageActive: overrides.camouflageActive ?? isCamouflageActive,
+        chatMaskingConfigs: overrides.chatMaskingConfigs ?? chatMaskingConfigs,
         updatedAt,
       };
       persistAccountVault(myEmail, nextVault).catch((err) => {
@@ -214,6 +250,7 @@ export default function App() {
       camouflagePrompt,
       savedCamouflageHtml,
       isCamouflageActive,
+      chatMaskingConfigs,
     ]
   );
 
@@ -344,15 +381,43 @@ export default function App() {
     }
   }, [myEmail, mergeMessages, applyVault]);
 
+  const fetchKnownProfiles = useCallback(async () => {
+    if (!myEmail || !isDbConfigured) return;
+    const { data, error } = await supabase
+      .from('profiles')
+      .select('email, username');
+
+    if (error || !Array.isArray(data)) {
+      return;
+    }
+
+    const seen = new Set<string>();
+    const list: KnownPersonProfile[] = [];
+    for (const row of data as Array<{ email?: string; username?: string }>) {
+      const cleanEmail = String(row.email || '').trim().toLowerCase();
+      if (!cleanEmail || seen.has(cleanEmail)) continue;
+      seen.add(cleanEmail);
+      const cleanName = String(row.username || '').trim() || cleanEmail.split('@')[0];
+      list.push({ email: cleanEmail, name: cleanName });
+    }
+    list.sort((a, b) => a.name.localeCompare(b.name));
+    setKnownProfiles(list);
+  }, [myEmail]);
+
   // Permanent history sync: immediate fetch + every 2 seconds + Realtime INSERT subscription
   useEffect(() => {
     if (!myEmail || !isDbConfigured) return;
 
     fetchAllMyMessages();
+    fetchKnownProfiles();
 
     const intervalId = window.setInterval(() => {
       fetchAllMyMessages();
     }, 2000);
+
+    const profilesIntervalId = window.setInterval(() => {
+      fetchKnownProfiles();
+    }, 10000);
 
     const channel = supabase
       .channel('public:messages')
@@ -371,9 +436,50 @@ export default function App() {
 
     return () => {
       window.clearInterval(intervalId);
+      window.clearInterval(profilesIntervalId);
       supabase.removeChannel(channel);
     };
-  }, [myEmail, fetchAllMyMessages]);
+  }, [myEmail, fetchAllMyMessages, fetchKnownProfiles]);
+
+  const profileNameMap = useMemo(() => {
+    const map: Record<string, string> = {};
+    for (const person of knownProfiles) {
+      map[person.email.trim().toLowerCase()] = person.name;
+    }
+    return map;
+  }, [knownProfiles]);
+
+  const formatFallbackRealName = useCallback(
+    (partnerEmail: string): string => {
+      const clean = partnerEmail.trim().toLowerCase();
+      if (profileNameMap[clean]) {
+        return profileNameMap[clean];
+      }
+      if (clean.endsWith('@mchat.local')) {
+        const handle = clean.slice(0, -'@mchat.local'.length);
+        const stripped = handle.replace(/\.[a-z0-9]{4,}$/, '').replace(/\./g, ' ').trim();
+        if (stripped) {
+          return stripped.replace(/\b\w/g, (c) => c.toUpperCase());
+        }
+      }
+      return clean.split('@')[0] || 'Contact';
+    },
+    [profileNameMap]
+  );
+
+  const resolveContactDisplayName = useCallback(
+    (partnerEmail: string): string => {
+      const clean = partnerEmail.trim().toLowerCase();
+      if (!clean) return 'Contact';
+      const config = chatMaskingConfigs[clean];
+      const isMasked = config ? config.enabled : showSecurityControls;
+      if (isMasked) {
+        return config?.displayName?.trim() || 'Masked Contact';
+      }
+      return formatFallbackRealName(clean);
+    },
+    [chatMaskingConfigs, showSecurityControls, formatFallbackRealName]
+  );
 
   const contacts: MchatContact[] = useMemo(() => {
     if (!myEmail) return [];
@@ -384,6 +490,7 @@ export default function App() {
       if (clean && clean !== myEmail) {
         map.set(clean, {
           email: clean,
+          displayName: resolveContactDisplayName(clean),
           lastCoverMessage: '',
           lastTimestamp: '',
           lastCreatedAtMs: 0,
@@ -410,6 +517,7 @@ export default function App() {
       if (!existing || ms >= existing.lastCreatedAtMs) {
         map.set(partner, {
           email: partner,
+          displayName: resolveContactDisplayName(partner),
           lastCoverMessage: msg.cover_message || '',
           lastTimestamp: timeLabel,
           lastCreatedAtMs: ms,
@@ -420,7 +528,7 @@ export default function App() {
     return Array.from(map.values()).sort(
       (a, b) => b.lastCreatedAtMs - a.lastCreatedAtMs
     );
-  }, [myEmail, messages, manualContacts]);
+  }, [myEmail, messages, manualContacts, resolveContactDisplayName]);
 
   // Automatically open the latest active conversation when messages arrive for a user with no open chat
   useEffect(() => {
@@ -441,6 +549,30 @@ export default function App() {
     });
   }, [myEmail, activeChatEmail, messages]);
 
+  const activeChatDisplayName = useMemo(() => {
+    if (!activeChatEmail) return '';
+    return resolveContactDisplayName(activeChatEmail);
+  }, [activeChatEmail, resolveContactDisplayName]);
+
+  const activeChatMaskingConfig: ChatMaskingConfig = useMemo(() => {
+    if (!activeChatEmail) {
+      return { enabled: false, personaPrompt: '' };
+    }
+    const cleanPartner = activeChatEmail.trim().toLowerCase();
+    const explicit = chatMaskingConfigs[cleanPartner];
+    if (explicit) {
+      return explicit;
+    }
+    if (!showSecurityControls) {
+      return { enabled: false, presetLabel: 'Normal Chat', personaPrompt: '' };
+    }
+    return {
+      enabled: true,
+      presetLabel: 'LLM Masked',
+      personaPrompt: '',
+    };
+  }, [activeChatEmail, chatMaskingConfigs, showSecurityControls]);
+
   const handleAuthSuccess = (
     user: MchatUser,
     vault?: MchatAccountVault | null,
@@ -458,6 +590,7 @@ export default function App() {
       setSavedCamouflageHtml('');
       setIsCamouflageActive(false);
       setIsLocked(false);
+      setChatMaskingConfigs({});
     }
     setErrorToast(
       isDbConfigured
@@ -476,10 +609,14 @@ export default function App() {
     localStorage.removeItem('mchat_custom_camouflage_html');
     localStorage.removeItem('mchat_camouflage_prompt');
     localStorage.removeItem('mchat_drift_branches');
+    localStorage.removeItem('mchat_chat_masking_configs');
     setCurrentUser(null);
     setMessages([]);
     setManualContacts([]);
+    setKnownProfiles([]);
     setActiveChatEmail(null);
+    setChatMaskingConfigs({});
+    setMaskingModalState({ isOpen: false, email: '', isEditingExisting: false });
     setRevealRule(DEFAULT_REVEAL_RULE);
     setControlsHideRule(DEFAULT_CONTROLS_HIDE_RULE);
     setAreControlsRevealed(true);
@@ -518,10 +655,48 @@ export default function App() {
 
   const handleStartNewChat = (email: string) => {
     const clean = email.trim().toLowerCase();
-    if (!clean.endsWith('@gmail.com')) return;
+    if (showSecurityControls) {
+      setMaskingModalState({
+        isOpen: true,
+        email: clean,
+        isEditingExisting: false,
+      });
+      return;
+    }
+
+    if (!clean || !clean.includes('@') || clean === myEmail) return;
     userPressedBackRef.current = false;
+    setChatMaskingConfigs((prev) => {
+      if (prev[clean]) return prev;
+      const plainConfig: ChatMaskingConfig = {
+        enabled: false,
+        presetId: 'plain',
+        presetLabel: 'Normal Chat',
+        personaPrompt: '',
+        updatedAt: new Date().toISOString(),
+      };
+      const next = { ...prev, [clean]: plainConfig };
+      localStorage.setItem('mchat_chat_masking_configs', JSON.stringify(next));
+      syncVaultToDb({ chatMaskingConfigs: next });
+      return next;
+    });
     setManualContacts((prev) => (prev.includes(clean) ? prev : [clean, ...prev]));
     setActiveChatEmail(clean);
+  };
+
+  const handleConfirmChatMasking = (partnerEmail: string, config: ChatMaskingConfig) => {
+    const clean = partnerEmail.trim().toLowerCase();
+    if (!clean || !clean.includes('@') || clean === myEmail) return;
+    userPressedBackRef.current = false;
+    setChatMaskingConfigs((prev) => {
+      const next = { ...prev, [clean]: config };
+      localStorage.setItem('mchat_chat_masking_configs', JSON.stringify(next));
+      syncVaultToDb({ chatMaskingConfigs: next });
+      return next;
+    });
+    setManualContacts((prev) => (prev.includes(clean) ? prev : [clean, ...prev]));
+    setActiveChatEmail(clean);
+    setMaskingModalState({ isOpen: false, email: '', isEditingExisting: false });
   };
 
   const handleBackToContacts = () => {
@@ -635,9 +810,12 @@ export default function App() {
         <DriftWorkspace
           currentUser={currentUser}
           contacts={contacts}
+          knownProfiles={knownProfiles}
           activeChatEmail={activeChatEmail}
+          activeChatDisplayName={activeChatDisplayName}
           messages={activeMessages}
           revealRule={revealRule}
+          chatMaskingConfig={activeChatMaskingConfig}
           isCamouflageActive={isCamouflageActive}
           showSecurityControls={showSecurityControls}
           errorToast={errorToast}
@@ -647,6 +825,15 @@ export default function App() {
           onMessageAppended={(msg) => mergeMessages([msg])}
           onSupabaseError={(msg) => setErrorToast(msg)}
           onOpenRevealRule={() => setIsRevealRuleModalOpen(true)}
+          onOpenMaskingSetup={() => {
+            if (activeChatEmail) {
+              setMaskingModalState({
+                isOpen: true,
+                email: activeChatEmail,
+                isEditingExisting: true,
+              });
+            }
+          }}
           onOpenCamouflage={() => setIsCamouflageModalOpen(true)}
           onLockScreen={handleLockScreen}
           onOpenQr={() => setIsQrModalOpen(true)}
@@ -680,6 +867,9 @@ export default function App() {
             <ContactsSidebar
               contacts={contacts}
               activeChatEmail={activeChatEmail}
+              myEmail={myEmail}
+              knownProfiles={knownProfiles}
+              showSecurityControls={showSecurityControls}
               onSelectContact={handleSelectContact}
               onStartNewChat={handleStartNewChat}
               hideOnMobile={Boolean(activeChatEmail)}
@@ -688,11 +878,22 @@ export default function App() {
             <ChatWindow
               currentUser={currentUser}
               activeChatEmail={activeChatEmail}
+              activeChatDisplayName={activeChatDisplayName}
               messages={activeMessages}
               revealRule={revealRule}
+              chatMaskingConfig={activeChatMaskingConfig}
               showSecurityControls={showSecurityControls}
               onSecretKeywordInput={handleSecretKeywordInput}
               onOpenRevealRule={() => setIsRevealRuleModalOpen(true)}
+              onOpenMaskingSetup={() => {
+                if (activeChatEmail) {
+                  setMaskingModalState({
+                    isOpen: true,
+                    email: activeChatEmail,
+                    isEditingExisting: true,
+                  });
+                }
+              }}
               onBackToContacts={handleBackToContacts}
               onMessageAppended={(msg) => mergeMessages([msg])}
               onSupabaseError={(msg) => setErrorToast(msg)}
@@ -700,6 +901,24 @@ export default function App() {
           </div>
         </>
       )}
+
+      <ChatMaskingSetupModal
+        isOpen={maskingModalState.isOpen}
+        initialEmail={maskingModalState.email}
+        myEmail={myEmail}
+        knownProfiles={knownProfiles}
+        uiMode={uiMode}
+        existingConfig={
+          maskingModalState.email
+            ? chatMaskingConfigs[maskingModalState.email.trim().toLowerCase()] || null
+            : null
+        }
+        isEditingExisting={maskingModalState.isEditingExisting}
+        onClose={() =>
+          setMaskingModalState({ isOpen: false, email: '', isEditingExisting: false })
+        }
+        onConfirm={handleConfirmChatMasking}
+      />
 
       <QrShareModal
         isOpen={isQrModalOpen}

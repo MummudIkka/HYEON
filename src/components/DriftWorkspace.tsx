@@ -18,21 +18,31 @@ import {
 } from 'lucide-react';
 import { isDbConfigured, supabase } from '../supabaseClient.js';
 import {
+  ChatMaskingConfig,
   DriftBranchNote,
   DriftDecayHours,
+  KnownPersonProfile,
   MchatContact,
   MchatMessage,
   MchatUser,
   RevealRuleConfig,
 } from '../types';
 import { generateMchatCoverMessage } from '../utils/geminiCover';
+import {
+  buildLocalContactEmail,
+  filterOtherProfiles,
+  resolvePersonInput,
+} from '../utils/personLookup';
 
 interface DriftWorkspaceProps {
   currentUser: MchatUser;
   contacts: MchatContact[];
+  knownProfiles: KnownPersonProfile[];
   activeChatEmail: string | null;
+  activeChatDisplayName: string;
   messages: MchatMessage[];
   revealRule: RevealRuleConfig;
+  chatMaskingConfig: ChatMaskingConfig;
   isCamouflageActive: boolean;
   showSecurityControls?: boolean;
   errorToast: string | null;
@@ -42,6 +52,7 @@ interface DriftWorkspaceProps {
   onMessageAppended: (msg: MchatMessage) => void;
   onSupabaseError: (message: string) => void;
   onOpenRevealRule: () => void;
+  onOpenMaskingSetup?: () => void;
   onOpenCamouflage: () => void;
   onLockScreen: () => void;
   onOpenQr: () => void;
@@ -83,9 +94,12 @@ function formatRemainingTime(remainingMs: number): string {
 export const DriftWorkspace: React.FC<DriftWorkspaceProps> = ({
   currentUser,
   contacts,
+  knownProfiles,
   activeChatEmail,
+  activeChatDisplayName,
   messages,
   revealRule,
+  chatMaskingConfig,
   isCamouflageActive,
   showSecurityControls = true,
   errorToast,
@@ -95,6 +109,7 @@ export const DriftWorkspace: React.FC<DriftWorkspaceProps> = ({
   onMessageAppended,
   onSupabaseError,
   onOpenRevealRule,
+  onOpenMaskingSetup,
   onOpenCamouflage,
   onLockScreen,
   onOpenQr,
@@ -314,22 +329,38 @@ export const DriftWorkspace: React.FC<DriftWorkspaceProps> = ({
     [revealRule.triggerType, revealRule.requiredCount, revealedMap, revealSecret, hideSecret]
   );
 
+  const matchingPeople = useMemo(
+    () => filterOtherProfiles(knownProfiles, me, newReelEmail),
+    [knownProfiles, me, newReelEmail]
+  );
+
   const handleCreateReel = (e: React.FormEvent) => {
     e.preventDefault();
     setNewReelError(null);
-    const clean = newReelEmail.trim().toLowerCase();
-    if (!clean || !clean.endsWith('@gmail.com') || clean.length <= '@gmail.com'.length) {
-      setNewReelError('Enter a valid @gmail.com address.');
+    const cleaned = newReelEmail.trim();
+    if (!cleaned) {
+      setNewReelError("Enter a person's name.");
       return;
     }
-    if (clean === me) {
-      setNewReelError('Cannot open a reel with your own email.');
+
+    const resolved = resolvePersonInput(cleaned, knownProfiles, me);
+    if (resolved.status === 'self') {
+      setNewReelError('Cannot open a reel with yourself.');
       return;
     }
-    onStartNewChat(clean);
-    setNewReelEmail('');
-    setShowNewReelForm(false);
-    setMobilePane('stream');
+    if (resolved.status === 'ambiguous') {
+      setNewReelError('Multiple matches found. Tap a name below.');
+      return;
+    }
+    if (resolved.status === 'matched' && resolved.profile) {
+      onStartNewChat(resolved.profile.email.trim().toLowerCase());
+      setNewReelEmail('');
+      setShowNewReelForm(false);
+      setMobilePane('stream');
+      return;
+    }
+
+    setNewReelError(`No registered user named "${cleaned}" found yet.`);
   };
 
   const handleSendNote = async (e: React.FormEvent) => {
@@ -353,7 +384,7 @@ export const DriftWorkspace: React.FC<DriftWorkspaceProps> = ({
     const cleanSender = me;
     const cleanRecipient = activeChatEmail.trim().toLowerCase();
     const recentHistory = messages
-      .slice(-12)
+      .slice(-24)
       .filter((m) => Boolean(m.cover_message && m.cover_message.trim()))
       .map((m) => ({
         role: (String(m.sender_email).trim().toLowerCase() === cleanSender ? 'me' : 'them') as
@@ -364,11 +395,18 @@ export const DriftWorkspace: React.FC<DriftWorkspaceProps> = ({
 
     setIsSending(true);
     try {
-      const generatedCoverText = await generateMchatCoverMessage(
-        rawSecretText,
-        recentHistory,
-        currentUser.gemini_api_key
-      );
+      const generatedCoverText = chatMaskingConfig.enabled
+        ? await generateMchatCoverMessage(
+            rawSecretText,
+            recentHistory,
+            currentUser.gemini_api_key,
+            {
+              maskingPersona: chatMaskingConfig.personaPrompt,
+              senderLabel: myDisplayName,
+              partnerLabel: activeChatDisplayName || 'Contact',
+            }
+          )
+        : rawSecretText;
       const { data, error } = await supabase
         .from('messages')
         .insert([
@@ -415,13 +453,24 @@ export const DriftWorkspace: React.FC<DriftWorkspaceProps> = ({
     const existingNotes = branchesByParent[parentId] || [];
 
     const recentHistory: Array<{ role: 'me' | 'them'; text: string }> = [];
-    if (parentMsg?.cover_message) {
+    for (const msg of messages.slice(-10)) {
+      if (msg.cover_message && msg.cover_message.trim()) {
+        recentHistory.push({
+          role: String(msg.sender_email).trim().toLowerCase() === me ? 'me' : 'them',
+          text: msg.cover_message.trim(),
+        });
+      }
+    }
+    if (
+      parentMsg?.cover_message &&
+      !messages.slice(-10).some((m) => String(m.id) === String(parentMsg.id))
+    ) {
       recentHistory.push({
         role: String(parentMsg.sender_email).trim().toLowerCase() === me ? 'me' : 'them',
         text: parentMsg.cover_message.trim(),
       });
     }
-    for (const item of existingNotes.slice(-10)) {
+    for (const item of existingNotes.slice(-14)) {
       const text = (item.coverText || item.text || '').trim();
       if (text) {
         recentHistory.push({
@@ -433,11 +482,19 @@ export const DriftWorkspace: React.FC<DriftWorkspaceProps> = ({
 
     setIsSendingBranch(true);
     try {
-      const generatedCoverText = await generateMchatCoverMessage(
-        rawSecretText,
-        recentHistory,
-        currentUser.gemini_api_key
-      );
+      const partnerLabel = activeChatDisplayName || 'Contact';
+      const generatedCoverText = chatMaskingConfig.enabled
+        ? await generateMchatCoverMessage(
+            rawSecretText,
+            recentHistory,
+            currentUser.gemini_api_key,
+            {
+              maskingPersona: chatMaskingConfig.personaPrompt,
+              senderLabel: myDisplayName,
+              partnerLabel,
+            }
+          )
+        : rawSecretText;
       const note: DriftBranchNote = {
         id: `branch-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
         parentMessageId: parentId,
@@ -592,8 +649,13 @@ export const DriftWorkspace: React.FC<DriftWorkspaceProps> = ({
                 <button
                   type="button"
                   onClick={() => {
-                    setShowNewReelForm((prev) => !prev);
-                    setNewReelError(null);
+                    if (showSecurityControls) {
+                      setShowNewReelForm(false);
+                      onStartNewChat('');
+                    } else {
+                      setShowNewReelForm((prev) => !prev);
+                      setNewReelError(null);
+                    }
                   }}
                   className="text-xs font-medium text-[#d4532b] hover:text-[#e96c45] flex items-center gap-1 cursor-pointer"
                 >
@@ -608,13 +670,57 @@ export const DriftWorkspace: React.FC<DriftWorkspaceProps> = ({
                   className="p-2.5 rounded-xl bg-[#191411] border border-[#2e2620] space-y-2"
                 >
                   <input
-                    type="email"
+                    type="text"
                     value={newReelEmail}
-                    onChange={(e) => setNewReelEmail(e.target.value)}
-                    placeholder="contact@gmail.com"
+                    onChange={(e) => {
+                      setNewReelEmail(e.target.value);
+                      if (newReelError) setNewReelError(null);
+                    }}
+                    placeholder="Enter person's name..."
+                    autoComplete="off"
                     className="w-full min-h-[36px] px-2.5 py-1.5 rounded-lg bg-[#120f0d] border border-[#2d2621] focus:border-[#d4532b] focus:outline-none text-xs text-[#f6f0ea] placeholder-[#6c6057]"
                   />
+
+                  {matchingPeople.length > 0 && (
+                    <div className="flex flex-wrap gap-1">
+                      {matchingPeople.slice(0, 6).map((person) => (
+                        <button
+                          key={person.email}
+                          type="button"
+                          onClick={() => {
+                            onStartNewChat(person.email.trim().toLowerCase());
+                            setNewReelEmail('');
+                            setShowNewReelForm(false);
+                            setNewReelError(null);
+                            setMobilePane('stream');
+                          }}
+                          className="px-2 py-1 rounded-md border border-[#2f2722] bg-[#14110f] hover:border-[#d4532b] text-[11px] text-[#cbbeb3] hover:text-[#f6f0ea] cursor-pointer"
+                        >
+                          {person.name}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
                   {newReelError && <p className="text-[11px] text-rose-300">{newReelError}</p>}
+
+                  {newReelEmail.trim().length >= 2 &&
+                    resolvePersonInput(newReelEmail, knownProfiles, me).status === 'not_found' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onStartNewChat(buildLocalContactEmail(newReelEmail));
+                          setNewReelEmail('');
+                          setShowNewReelForm(false);
+                          setNewReelError(null);
+                          setMobilePane('stream');
+                        }}
+                        className="text-[11px] text-[#d4532b] hover:text-[#e96c45] underline underline-offset-2 cursor-pointer text-left"
+                      >
+                        Start normal reel with &ldquo;{newReelEmail.trim()}&rdquo;
+                      </button>
+                    )}
+
                   <button
                     type="submit"
                     className="w-full min-h-[34px] rounded-lg bg-[#d4532b] hover:bg-[#e15e35] text-white text-xs font-semibold cursor-pointer"
@@ -627,12 +733,12 @@ export const DriftWorkspace: React.FC<DriftWorkspaceProps> = ({
               <div className="space-y-2">
                 {contacts.length === 0 ? (
                   <div className="p-3 rounded-xl border border-[#27201c] bg-[#161210] text-xs text-[#8f8277]">
-                    No active reels yet. Click <span className="text-[#d4532b]">+ New reel</span> to start a Gmail stream.
+                    No active reels yet. Click <span className="text-[#d4532b]">+ New reel</span> to start a stream.
                   </div>
                 ) : (
                   contacts.map((contact) => {
                     const isActive = contact.email === activeChatEmail;
-                    const displayLabel = contact.email.split('@')[0];
+                    const displayLabel = contact.displayName || 'Contact';
                     return (
                       <button
                         key={contact.email}
@@ -656,7 +762,7 @@ export const DriftWorkspace: React.FC<DriftWorkspaceProps> = ({
                           </span>
                         </div>
                         <p className="text-xs text-[#8f8277] truncate mt-1">
-                          {contact.lastCoverMessage || contact.email}
+                          {contact.lastCoverMessage || 'Ready to drift'}
                         </p>
                       </button>
                     );
@@ -776,7 +882,7 @@ export const DriftWorkspace: React.FC<DriftWorkspaceProps> = ({
             </div>
 
             <div className="flex items-center justify-between pt-1 text-[11px] font-drift-mono text-[#7d7066]">
-              <span className="truncate">{me}</span>
+              <span className="truncate">{myDisplayName}</span>
               <button
                 type="button"
                 onClick={onLogout}
@@ -801,25 +907,44 @@ export const DriftWorkspace: React.FC<DriftWorkspaceProps> = ({
           >
             <div className="min-w-0">
               <h2 className="font-drift-display text-lg sm:text-xl font-bold text-[#f6f0ea] truncate leading-tight">
-                {activeChatEmail ? `Field Notes — ${activeChatEmail.split('@')[0]}` : 'Select a Reel'}
+                {activeChatEmail ? `Field Notes — ${activeChatDisplayName}` : 'Select a Reel'}
               </h2>
               <p className="text-[11px] font-drift-mono text-[#8f8277] truncate">
-                {showSecurityControls ? revealRule.summary : 'Ephemeral studio notes'}
+                {showSecurityControls
+                  ? chatMaskingConfig.enabled
+                    ? `${chatMaskingConfig.presetLabel || 'LLM Masked'} · ${revealRule.summary}`
+                    : 'Normal reel (unmasked)'
+                  : 'Ephemeral studio notes'}
               </p>
             </div>
-            <div className="flex items-center gap-3 shrink-0">
+            <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
+              {showSecurityControls && activeChatEmail && onOpenMaskingSetup && (
+                <button
+                  type="button"
+                  onClick={onOpenMaskingSetup}
+                  className="min-h-[32px] px-2.5 py-1 rounded-full border border-[#2f2722] bg-[#1a1512] hover:border-[#d4532b] text-xs text-[#cbbeb3] hover:text-[#f6f0ea] font-drift-mono flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  title="Configure how messages in this reel are masked"
+                >
+                  <MessageSquare className="w-3.5 h-3.5 text-[#d4532b]" />
+                  <span>
+                    {chatMaskingConfig.enabled
+                      ? chatMaskingConfig.presetLabel || 'Masking'
+                      : 'Masking Off'}
+                  </span>
+                </button>
+              )}
               {showSecurityControls && (
                 <button
                   type="button"
                   onClick={onOpenRevealRule}
-                  className="min-h-[32px] px-2.5 py-1 rounded-full border border-[#2f2722] bg-[#1a1512] hover:border-[#d4532b] text-xs text-[#cbbeb3] hover:text-[#f6f0ea] font-drift-mono flex items-center gap-1.5 transition-colors cursor-pointer"
+                  className="min-h-[32px] px-2.5 py-1 rounded-full border border-[#2f2722] bg-[#1a1512] hover:border-[#d4532b] text-xs text-[#cbbeb3] hover:text-[#f6f0ea] font-drift-mono flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                   title={revealRule.summary}
                 >
                   <MousePointerClick className="w-3.5 h-3.5 text-[#d4532b]" />
                   <span>Reveal rule</span>
                 </button>
               )}
-              <span className="font-drift-mono text-xs text-[#8f8277]">
+              <span className="font-drift-mono text-xs text-[#8f8277] whitespace-nowrap shrink-0">
                 {decayHours}h decay
               </span>
             </div>
@@ -829,7 +954,7 @@ export const DriftWorkspace: React.FC<DriftWorkspaceProps> = ({
             {!activeChatEmail ? (
               <div className="h-full flex items-center justify-center text-center">
                 <p className="text-sm text-[#8f8277] max-w-sm">
-                  Select an existing Gmail reel on the left or click{' '}
+                  Select an existing reel on the left or click{' '}
                   <span className="text-[#d4532b]">+ New reel</span> to start streaming.
                 </p>
               </div>
@@ -837,7 +962,7 @@ export const DriftWorkspace: React.FC<DriftWorkspaceProps> = ({
               <div className="h-full flex items-center justify-center text-center">
                 <p className="text-sm text-[#8f8277] max-w-sm">
                   No passing notes with{' '}
-                  <span className="font-drift-mono text-[#f2ebe4]">{activeChatEmail}</span> yet.
+                  <span className="font-semibold text-[#f2ebe4]">{activeChatDisplayName}</span> yet.
                   Write the first note below.
                 </p>
               </div>
@@ -845,14 +970,17 @@ export const DriftWorkspace: React.FC<DriftWorkspaceProps> = ({
               messages.map((msg) => {
                 const msgId = String(msg.id);
                 const isSent = String(msg.sender_email).trim().toLowerCase() === me;
-                const isRevealed = Boolean(revealedMap[msgId]);
+                const hasHiddenPayload = Boolean(
+                  msg.secret_payload && msg.secret_payload !== msg.cover_message
+                );
+                const isRevealed = Boolean(revealedMap[msgId]) && hasHiddenPayload;
                 const isLiked = Boolean(likedMap[msgId]);
-                const isLikeMode = revealRule.triggerType === 'like_reaction';
+                const isLikeMode = revealRule.triggerType === 'like_reaction' && hasHiddenPayload;
                 const LikeIcon = revealRule.likeIcon === 'thumbsup' ? ThumbsUp : Heart;
 
                 const senderName = isSent
                   ? myDisplayName
-                  : String(msg.sender_email || activeChatEmail).split('@')[0];
+                  : activeChatDisplayName || 'Contact';
 
                 const createdMs = msg.created_at ? new Date(msg.created_at).getTime() : Date.now();
                 const elapsedMs = Math.max(0, nowMs - createdMs);
@@ -1145,9 +1273,14 @@ export const DriftWorkspace: React.FC<DriftWorkspaceProps> = ({
 
           {activeBranchParent && (() => {
             const parentId = String(activeBranchParent.id);
-            const isParentRevealed = Boolean(revealedMap[parentId]);
+            const hasParentHiddenPayload = Boolean(
+              activeBranchParent.secret_payload &&
+                activeBranchParent.secret_payload !== activeBranchParent.cover_message
+            );
+            const isParentRevealed = Boolean(revealedMap[parentId]) && hasParentHiddenPayload;
             const isParentLiked = Boolean(likedMap[parentId]);
-            const isLikeMode = revealRule.triggerType === 'like_reaction';
+            const isLikeMode =
+              revealRule.triggerType === 'like_reaction' && hasParentHiddenPayload;
             const LikeIcon = revealRule.likeIcon === 'thumbsup' ? ThumbsUp : Heart;
             return (
               <div className="p-4 border-b border-[#27201c] bg-[#161210] space-y-1.5 shrink-0">
@@ -1155,7 +1288,7 @@ export const DriftWorkspace: React.FC<DriftWorkspaceProps> = ({
                   <span className="text-[#d4532b]">
                     {String(activeBranchParent.sender_email).trim().toLowerCase() === me
                       ? myDisplayName
-                      : String(activeBranchParent.sender_email).split('@')[0]}
+                      : activeChatDisplayName || 'Contact'}
                   </span>
                   <div className="flex items-center gap-2">
                     {isLikeMode && (
@@ -1234,12 +1367,16 @@ export const DriftWorkspace: React.FC<DriftWorkspaceProps> = ({
               </div>
             ) : (
               activeBranchNotes.map((note) => {
-                const isNoteRevealed = Boolean(revealedMap[note.id]);
-                const isNoteLiked = Boolean(likedMap[note.id]);
-                const isLikeMode = revealRule.triggerType === 'like_reaction';
-                const LikeIcon = revealRule.likeIcon === 'thumbsup' ? ThumbsUp : Heart;
                 const coverDisplay = note.coverText || note.text;
                 const secretDisplay = note.secretPayload || note.text;
+                const hasNoteHiddenPayload = Boolean(
+                  secretDisplay && secretDisplay !== coverDisplay
+                );
+                const isNoteRevealed = Boolean(revealedMap[note.id]) && hasNoteHiddenPayload;
+                const isNoteLiked = Boolean(likedMap[note.id]);
+                const isLikeMode =
+                  revealRule.triggerType === 'like_reaction' && hasNoteHiddenPayload;
+                const LikeIcon = revealRule.likeIcon === 'thumbsup' ? ThumbsUp : Heart;
 
                 const isMyBranchNote = note.authorEmail
                   ? note.authorEmail.trim().toLowerCase() === me

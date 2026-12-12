@@ -25,7 +25,12 @@ function pickNonRepeatingFallback(recentTexts: string[]): string {
 export async function generateMchatCoverMessage(
   secretPayload: string,
   recentHistoryOrCovers: CoverHistoryTurn[] | string[],
-  userApiKey?: string
+  userApiKey?: string,
+  options?: {
+    maskingPersona?: string;
+    senderLabel?: string;
+    partnerLabel?: string;
+  }
 ): Promise<string> {
   const recentHistory: CoverHistoryTurn[] = [];
   const recentTexts: string[] = [];
@@ -47,7 +52,7 @@ export async function generateMchatCoverMessage(
     }
   }
 
-  const trimmedHistory = recentHistory.slice(-12);
+  const trimmedHistory = recentHistory.slice(-24);
   const controller = new AbortController();
   let timeoutId: number | undefined;
 
@@ -66,8 +71,11 @@ export async function generateMchatCoverMessage(
     const generated = await requestCoverMessage({
       secretPayload,
       recentHistory: trimmedHistory,
-      recentCovers: recentTexts.slice(-12),
+      recentCovers: recentTexts.slice(-24),
       userApiKey,
+      maskingPersona: options?.maskingPersona,
+      senderLabel: options?.senderLabel,
+      partnerLabel: options?.partnerLabel,
       signal: controller.signal,
     });
 

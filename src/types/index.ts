@@ -16,8 +16,14 @@ export interface MchatMessage {
   created_at?: string;
 }
 
+export interface KnownPersonProfile {
+  email: string;
+  name: string;
+}
+
 export interface MchatContact {
   email: string;
+  displayName: string;
   lastCoverMessage: string;
   lastTimestamp: string;
   lastCreatedAtMs: number;
@@ -95,6 +101,15 @@ export interface DriftBranchNote {
   createdAt: string;
 }
 
+export interface ChatMaskingConfig {
+  enabled: boolean;
+  displayName?: string;
+  presetId?: string;
+  presetLabel?: string;
+  personaPrompt: string;
+  updatedAt?: string;
+}
+
 export interface MchatAccountVault {
   geminiApiKey?: string;
   uiMode?: MchatUiMode;
@@ -103,5 +118,6 @@ export interface MchatAccountVault {
   camouflagePrompt?: string;
   camouflageHtml?: string;
   camouflageActive?: boolean;
+  chatMaskingConfigs?: Record<string, ChatMaskingConfig>;
   updatedAt?: string;
 }
