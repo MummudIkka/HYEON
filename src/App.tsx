@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AuthScreen } from './components/AuthScreen';
 import { ChatMaskingSetupModal } from './components/ChatMaskingSetupModal';
 import { ChatWindow } from './components/ChatWindow';
+import { CinematicIntro } from './components/CinematicIntro';
 import { ContactsSidebar } from './components/ContactsSidebar';
 import { DriftWorkspace } from './components/DriftWorkspace';
 import { Header } from './components/Header';
@@ -138,6 +139,12 @@ export default function App() {
     const active = localStorage.getItem('mchat_camouflage_active') === 'true';
     const html = localStorage.getItem('mchat_custom_camouflage_html') || '';
     return active && Boolean(html);
+  });
+  const [showIntro, setShowIntro] = useState<boolean>(() => {
+    const storedUser = readStoredMchatUser();
+    const active = localStorage.getItem('mchat_camouflage_active') === 'true';
+    const html = localStorage.getItem('mchat_custom_camouflage_html') || '';
+    return !(storedUser && active && Boolean(html));
   });
   const [errorToast, setErrorToast] = useState<string | null>(() =>
     isDbConfigured
@@ -964,6 +971,10 @@ export default function App() {
           });
         }}
       />
+
+      {showIntro && !(currentUser && isCamouflageActive && isLocked && savedCamouflageHtml) && (
+        <CinematicIntro onComplete={() => setShowIntro(false)} />
+      )}
 
       {currentUser && isCamouflageActive && isLocked && savedCamouflageHtml && (
         <iframe
