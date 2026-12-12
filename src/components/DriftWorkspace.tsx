@@ -5,6 +5,7 @@ import {
   EyeOff,
   GitBranch,
   Heart,
+  KeyRound,
   Loader2,
   Lock,
   LogOut,
@@ -15,6 +16,8 @@ import {
   QrCode,
   Shield,
   ThumbsUp,
+  Users,
+  X,
 } from 'lucide-react';
 import { isDbConfigured, supabase } from '../supabaseClient.js';
 import {
@@ -29,10 +32,12 @@ import {
 } from '../types';
 import { generateMchatCoverMessage } from '../utils/geminiCover';
 import {
-  buildLocalContactEmail,
-  filterOtherProfiles,
-  resolvePersonInput,
-} from '../utils/personLookup';
+  isGroupChatId,
+  normalizeGroupMembers,
+  parseStoredPayload,
+  serializeGroupPayload,
+} from '../utils/groupMessages';
+import { isValidEmailAddress } from '../utils/personLookup';
 
 interface DriftWorkspaceProps {
   currentUser: MchatUser;
@@ -40,6 +45,7 @@ interface DriftWorkspaceProps {
   knownProfiles: KnownPersonProfile[];
   activeChatEmail: string | null;
   activeChatDisplayName: string;
+  activeGroupMembers?: string[];
   messages: MchatMessage[];
   revealRule: RevealRuleConfig;
   chatMaskingConfig: ChatMaskingConfig;
@@ -48,10 +54,12 @@ interface DriftWorkspaceProps {
   errorToast: string | null;
   onDismissError: () => void;
   onSelectContact: (email: string) => void;
-  onStartNewChat: (email: string) => void;
+  onStartNewChat: (email: string, mode?: 'direct' | 'group') => void;
+  onCreateNormalGroup?: (groupName: string, memberEmails: string[]) => void;
   onMessageAppended: (msg: MchatMessage) => void;
   onSupabaseError: (message: string) => void;
   onOpenRevealRule: () => void;
+  onOpenApiKey: () => void;
   onOpenMaskingSetup?: () => void;
   onOpenCamouflage: () => void;
   onLockScreen: () => void;
@@ -97,6 +105,7 @@ export const DriftWorkspace: React.FC<DriftWorkspaceProps> = ({
   knownProfiles,
   activeChatEmail,
   activeChatDisplayName,
+  activeGroupMembers = [],
   messages,
   revealRule,
   chatMaskingConfig,
@@ -106,9 +115,11 @@ export const DriftWorkspace: React.FC<DriftWorkspaceProps> = ({
   onDismissError,
   onSelectContact,
   onStartNewChat,
+  onCreateNormalGroup,
   onMessageAppended,
   onSupabaseError,
   onOpenRevealRule,
+  onOpenApiKey,
   onOpenMaskingSetup,
   onOpenCamouflage,
   onLockScreen,
@@ -124,7 +135,11 @@ export const DriftWorkspace: React.FC<DriftWorkspaceProps> = ({
   const [decayHours, setDecayHours] = useState<DriftDecayHours>(24);
   const [driftOffsetMinutes, setDriftOffsetMinutes] = useState<number>(0);
   const [showNewReelForm, setShowNewReelForm] = useState(false);
+  const [newReelKind, setNewReelKind] = useState<'direct' | 'group'>('direct');
   const [newReelEmail, setNewReelEmail] = useState('');
+  const [newReelGroupName, setNewReelGroupName] = useState('');
+  const [newReelGroupMemberDraft, setNewReelGroupMemberDraft] = useState('');
+  const [newReelGroupMembers, setNewReelGroupMembers] = useState<string[]>([]);
   const [newReelError, setNewReelError] = useState<string | null>(null);
 
   const [textInput, setTextInput] = useState('');
@@ -150,6 +165,40 @@ export const DriftWorkspace: React.FC<DriftWorkspaceProps> = ({
 
   const me = currentUser.email.trim().toLowerCase();
   const myDisplayName = currentUser.username || currentUser.display_name || me.split('@')[0];
+  const isGroupChat = Boolean(
+    activeChatEmail && (isGroupChatId(activeChatEmail) || chatMaskingConfig.isGroup)
+  );
+  const resolvedGroupMembers = useMemo(
+    () =>
+      normalizeGroupMembers(
+        activeGroupMembers.length > 0
+          ? activeGroupMembers
+          : chatMaskingConfig.groupMembers || [],
+        me
+      ),
+    [activeGroupMembers, chatMaskingConfig.groupMembers, me]
+  );
+
+  const resolveSenderDisplay = useCallback(
+    (senderEmail: string): string => {
+      const clean = senderEmail.trim().toLowerCase();
+      if (clean === me) return myDisplayName;
+      if (!isGroupChat) {
+        return activeChatDisplayName || 'Contact';
+      }
+      if (chatMaskingConfig.enabled) {
+        const peerIndex = resolvedGroupMembers
+          .filter((m) => m !== me)
+          .indexOf(clean);
+        return peerIndex >= 0 ? `Member ${peerIndex + 1}` : 'Member';
+      }
+      const matched = knownProfiles.find(
+        (p) => p.email.trim().toLowerCase() === clean
+      );
+      return matched?.name || clean.split('@')[0] || 'Member';
+    },
+    [me, myDisplayName, isGroupChat, activeChatDisplayName, chatMaskingConfig.enabled, resolvedGroupMembers, knownProfiles]
+  );
 
   useEffect(() => {
     const timers = timersRef.current;
@@ -329,38 +378,79 @@ export const DriftWorkspace: React.FC<DriftWorkspaceProps> = ({
     [revealRule.triggerType, revealRule.requiredCount, revealedMap, revealSecret, hideSecret]
   );
 
-  const matchingPeople = useMemo(
-    () => filterOtherProfiles(knownProfiles, me, newReelEmail),
-    [knownProfiles, me, newReelEmail]
-  );
+  const handleAddReelGroupMember = () => {
+    setNewReelError(null);
+    const cleaned = newReelGroupMemberDraft.trim().toLowerCase();
+    if (!cleaned) return;
+    if (!isValidEmailAddress(cleaned)) {
+      setNewReelError('Enter a valid member mail ID.');
+      return;
+    }
+    if (cleaned === me) {
+      setNewReelError('You are included automatically.');
+      return;
+    }
+    if (!newReelGroupMembers.includes(cleaned)) {
+      setNewReelGroupMembers((prev) => [...prev, cleaned]);
+    }
+    setNewReelGroupMemberDraft('');
+  };
 
   const handleCreateReel = (e: React.FormEvent) => {
     e.preventDefault();
     setNewReelError(null);
-    const cleaned = newReelEmail.trim();
-    if (!cleaned) {
-      setNewReelError("Enter a person's name.");
-      return;
-    }
 
-    const resolved = resolvePersonInput(cleaned, knownProfiles, me);
-    if (resolved.status === 'self') {
-      setNewReelError('Cannot open a reel with yourself.');
-      return;
-    }
-    if (resolved.status === 'ambiguous') {
-      setNewReelError('Multiple matches found. Tap a name below.');
-      return;
-    }
-    if (resolved.status === 'matched' && resolved.profile) {
-      onStartNewChat(resolved.profile.email.trim().toLowerCase());
-      setNewReelEmail('');
+    if (newReelKind === 'group') {
+      const cleanName = newReelGroupName.trim();
+      if (!cleanName) {
+        setNewReelError('Enter a group name.');
+        return;
+      }
+      const pending = newReelGroupMemberDraft.trim().toLowerCase();
+      const finalMembers = [...newReelGroupMembers];
+      if (pending) {
+        if (!isValidEmailAddress(pending)) {
+          setNewReelError('Enter a valid member mail ID.');
+          return;
+        }
+        if (pending !== me && !finalMembers.includes(pending)) {
+          finalMembers.push(pending);
+        }
+      }
+      if (finalMembers.length === 0) {
+        setNewReelError('Add at least 1 member mail ID.');
+        return;
+      }
+      onCreateNormalGroup?.(cleanName, finalMembers);
+      setNewReelGroupName('');
+      setNewReelGroupMemberDraft('');
+      setNewReelGroupMembers([]);
+      setNewReelKind('direct');
       setShowNewReelForm(false);
       setMobilePane('stream');
       return;
     }
 
-    setNewReelError(`No registered user named "${cleaned}" found yet.`);
+    const cleaned = newReelEmail.trim().toLowerCase();
+    if (!cleaned) {
+      setNewReelError('Enter a mail ID.');
+      return;
+    }
+
+    if (!isValidEmailAddress(cleaned)) {
+      setNewReelError('Enter a valid mail ID (e.g. friend@gmail.com).');
+      return;
+    }
+
+    if (cleaned === me) {
+      setNewReelError('Cannot open a reel with yourself.');
+      return;
+    }
+
+    onStartNewChat(cleaned, 'direct');
+    setNewReelEmail('');
+    setShowNewReelForm(false);
+    setMobilePane('stream');
   };
 
   const handleSendNote = async (e: React.FormEvent) => {
@@ -386,15 +476,24 @@ export const DriftWorkspace: React.FC<DriftWorkspaceProps> = ({
     const recentHistory = messages
       .slice(-24)
       .filter((m) => Boolean(m.cover_message && m.cover_message.trim()))
-      .map((m) => ({
-        role: (String(m.sender_email).trim().toLowerCase() === cleanSender ? 'me' : 'them') as
-          | 'me'
-          | 'them',
-        text: m.cover_message.trim(),
-      }));
+      .map((m) => {
+        const sender = String(m.sender_email).trim().toLowerCase();
+        const isMine = sender === cleanSender;
+        return {
+          role: (isMine ? 'me' : 'them') as 'me' | 'them',
+          text: m.cover_message.trim(),
+          senderName: isGroupChat ? resolveSenderDisplay(sender) : undefined,
+        };
+      });
 
     setIsSending(true);
     try {
+      const groupMemberNames = isGroupChat
+        ? resolvedGroupMembers
+            .filter((m) => m !== cleanSender)
+            .map((m) => resolveSenderDisplay(m))
+        : undefined;
+
       const generatedCoverText = chatMaskingConfig.enabled
         ? await generateMchatCoverMessage(
             rawSecretText,
@@ -404,9 +503,48 @@ export const DriftWorkspace: React.FC<DriftWorkspaceProps> = ({
               maskingPersona: chatMaskingConfig.personaPrompt,
               senderLabel: myDisplayName,
               partnerLabel: activeChatDisplayName || 'Contact',
+              toneStyle: chatMaskingConfig.toneStyle,
+              ageProfile: chatMaskingConfig.ageProfile,
+              regionHint: chatMaskingConfig.regionHint,
+              isGroup: isGroupChat,
+              groupMemberNames,
             }
           )
         : rawSecretText;
+
+      if (isGroupChat) {
+        const otherRecipients = resolvedGroupMembers.filter((m) => m !== cleanSender);
+        const targets = otherRecipients.length > 0 ? otherRecipients : [cleanSender];
+        const storedGroupPayload = serializeGroupPayload(rawSecretText, {
+          id: cleanRecipient,
+          name: activeChatDisplayName || 'Group Reel',
+          members: resolvedGroupMembers,
+        });
+
+        const rowsToInsert = targets.map((recipient) => ({
+          sender_email: cleanSender,
+          recipient_email: recipient,
+          cover_message: generatedCoverText,
+          secret_payload: storedGroupPayload,
+        }));
+
+        const { data, error } = await supabase
+          .from('messages')
+          .insert(rowsToInsert)
+          .select();
+
+        if (error) {
+          onSupabaseError(`Message Send Failed: ${error.message}`);
+          return;
+        }
+
+        if (data && data.length > 0) {
+          onMessageAppended(data[0] as MchatMessage);
+          setTextInput('');
+        }
+        return;
+      }
+
       const { data, error } = await supabase
         .from('messages')
         .insert([
@@ -452,12 +590,14 @@ export const DriftWorkspace: React.FC<DriftWorkspaceProps> = ({
     const parentMsg = messages.find((m) => String(m.id) === parentId);
     const existingNotes = branchesByParent[parentId] || [];
 
-    const recentHistory: Array<{ role: 'me' | 'them'; text: string }> = [];
+    const recentHistory: Array<{ role: 'me' | 'them'; text: string; senderName?: string }> = [];
     for (const msg of messages.slice(-10)) {
       if (msg.cover_message && msg.cover_message.trim()) {
+        const sender = String(msg.sender_email).trim().toLowerCase();
         recentHistory.push({
-          role: String(msg.sender_email).trim().toLowerCase() === me ? 'me' : 'them',
+          role: sender === me ? 'me' : 'them',
           text: msg.cover_message.trim(),
+          senderName: isGroupChat ? resolveSenderDisplay(sender) : undefined,
         });
       }
     }
@@ -465,9 +605,11 @@ export const DriftWorkspace: React.FC<DriftWorkspaceProps> = ({
       parentMsg?.cover_message &&
       !messages.slice(-10).some((m) => String(m.id) === String(parentMsg.id))
     ) {
+      const sender = String(parentMsg.sender_email).trim().toLowerCase();
       recentHistory.push({
-        role: String(parentMsg.sender_email).trim().toLowerCase() === me ? 'me' : 'them',
+        role: sender === me ? 'me' : 'them',
         text: parentMsg.cover_message.trim(),
+        senderName: isGroupChat ? resolveSenderDisplay(sender) : undefined,
       });
     }
     for (const item of existingNotes.slice(-14)) {
@@ -483,6 +625,9 @@ export const DriftWorkspace: React.FC<DriftWorkspaceProps> = ({
     setIsSendingBranch(true);
     try {
       const partnerLabel = activeChatDisplayName || 'Contact';
+      const groupMemberNames = isGroupChat
+        ? resolvedGroupMembers.filter((m) => m !== me).map((m) => resolveSenderDisplay(m))
+        : undefined;
       const generatedCoverText = chatMaskingConfig.enabled
         ? await generateMchatCoverMessage(
             rawSecretText,
@@ -492,6 +637,11 @@ export const DriftWorkspace: React.FC<DriftWorkspaceProps> = ({
               maskingPersona: chatMaskingConfig.personaPrompt,
               senderLabel: myDisplayName,
               partnerLabel,
+              toneStyle: chatMaskingConfig.toneStyle,
+              ageProfile: chatMaskingConfig.ageProfile,
+              regionHint: chatMaskingConfig.regionHint,
+              isGroup: isGroupChat,
+              groupMemberNames,
             }
           )
         : rawSecretText;
@@ -669,63 +819,121 @@ export const DriftWorkspace: React.FC<DriftWorkspaceProps> = ({
                   onSubmit={handleCreateReel}
                   className="p-2.5 rounded-xl bg-[#191411] border border-[#2e2620] space-y-2"
                 >
-                  <input
-                    type="text"
-                    value={newReelEmail}
-                    onChange={(e) => {
-                      setNewReelEmail(e.target.value);
-                      if (newReelError) setNewReelError(null);
-                    }}
-                    placeholder="Enter person's name..."
-                    autoComplete="off"
-                    className="w-full min-h-[36px] px-2.5 py-1.5 rounded-lg bg-[#120f0d] border border-[#2d2621] focus:border-[#d4532b] focus:outline-none text-xs text-[#f6f0ea] placeholder-[#6c6057]"
-                  />
+                  <div className="grid grid-cols-2 gap-1 bg-[#120f0d] p-0.5 rounded-lg border border-[#2d2621]">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setNewReelKind('direct');
+                        setNewReelError(null);
+                      }}
+                      className={`py-1 rounded text-[11px] font-medium cursor-pointer ${
+                        newReelKind === 'direct'
+                          ? 'bg-[#d4532b] text-white'
+                          : 'text-[#8f8277] hover:text-[#f6f0ea]'
+                      }`}
+                    >
+                      Direct
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setNewReelKind('group');
+                        setNewReelError(null);
+                      }}
+                      className={`py-1 rounded text-[11px] font-medium cursor-pointer ${
+                        newReelKind === 'group'
+                          ? 'bg-[#d4532b] text-white'
+                          : 'text-[#8f8277] hover:text-[#f6f0ea]'
+                      }`}
+                    >
+                      Group
+                    </button>
+                  </div>
 
-                  {matchingPeople.length > 0 && (
-                    <div className="flex flex-wrap gap-1">
-                      {matchingPeople.slice(0, 6).map((person) => (
-                        <button
-                          key={person.email}
-                          type="button"
-                          onClick={() => {
-                            onStartNewChat(person.email.trim().toLowerCase());
-                            setNewReelEmail('');
-                            setShowNewReelForm(false);
-                            setNewReelError(null);
-                            setMobilePane('stream');
+                  {newReelKind === 'group' ? (
+                    <div className="space-y-1.5">
+                      <input
+                        type="text"
+                        value={newReelGroupName}
+                        onChange={(e) => {
+                          setNewReelGroupName(e.target.value);
+                          if (newReelError) setNewReelError(null);
+                        }}
+                        placeholder="Group name"
+                        autoComplete="off"
+                        className="w-full min-h-[34px] px-2.5 py-1 rounded-lg bg-[#120f0d] border border-[#2d2621] focus:border-[#d4532b] focus:outline-none text-xs text-[#f6f0ea] placeholder-[#6c6057]"
+                      />
+                      <div className="flex items-center gap-1">
+                        <input
+                          type="email"
+                          value={newReelGroupMemberDraft}
+                          onChange={(e) => {
+                            setNewReelGroupMemberDraft(e.target.value);
+                            if (newReelError) setNewReelError(null);
                           }}
-                          className="px-2 py-1 rounded-md border border-[#2f2722] bg-[#14110f] hover:border-[#d4532b] text-[11px] text-[#cbbeb3] hover:text-[#f6f0ea] cursor-pointer"
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ',') {
+                              e.preventDefault();
+                              handleAddReelGroupMember();
+                            }
+                          }}
+                          placeholder="Member mail ID + Enter"
+                          autoComplete="off"
+                          className="flex-1 min-w-0 min-h-[34px] px-2.5 py-1 rounded-lg bg-[#120f0d] border border-[#2d2621] focus:border-[#d4532b] focus:outline-none text-xs text-[#f6f0ea] placeholder-[#6c6057]"
+                        />
+                        <button
+                          type="button"
+                          onClick={handleAddReelGroupMember}
+                          className="min-h-[34px] px-2 rounded-lg bg-[#241d19] border border-[#3a2f28] text-[11px] text-[#f6f0ea] cursor-pointer"
                         >
-                          {person.name}
+                          Add
                         </button>
-                      ))}
+                      </div>
+                      {newReelGroupMembers.length > 0 && (
+                        <div className="flex flex-wrap gap-1">
+                          {newReelGroupMembers.map((m) => (
+                            <span
+                              key={m}
+                              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#231b17] border border-[#3c2f27] text-[10px] text-[#e8dfd6]"
+                            >
+                              <span className="truncate max-w-[110px]">{m}</span>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setNewReelGroupMembers((prev) =>
+                                    prev.filter((item) => item !== m)
+                                  )
+                                }
+                                className="cursor-pointer"
+                              >
+                                <X className="w-2.5 h-2.5" />
+                              </button>
+                            </span>
+                          ))}
+                        </div>
+                      )}
                     </div>
+                  ) : (
+                    <input
+                      type="email"
+                      value={newReelEmail}
+                      onChange={(e) => {
+                        setNewReelEmail(e.target.value);
+                        if (newReelError) setNewReelError(null);
+                      }}
+                      placeholder="Enter mail ID (friend@gmail.com)"
+                      autoComplete="off"
+                      className="w-full min-h-[36px] px-2.5 py-1.5 rounded-lg bg-[#120f0d] border border-[#2d2621] focus:border-[#d4532b] focus:outline-none text-xs text-[#f6f0ea] placeholder-[#6c6057]"
+                    />
                   )}
 
                   {newReelError && <p className="text-[11px] text-rose-300">{newReelError}</p>}
-
-                  {newReelEmail.trim().length >= 2 &&
-                    resolvePersonInput(newReelEmail, knownProfiles, me).status === 'not_found' && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onStartNewChat(buildLocalContactEmail(newReelEmail));
-                          setNewReelEmail('');
-                          setShowNewReelForm(false);
-                          setNewReelError(null);
-                          setMobilePane('stream');
-                        }}
-                        className="text-[11px] text-[#d4532b] hover:text-[#e96c45] underline underline-offset-2 cursor-pointer text-left"
-                      >
-                        Start normal reel with &ldquo;{newReelEmail.trim()}&rdquo;
-                      </button>
-                    )}
 
                   <button
                     type="submit"
                     className="w-full min-h-[34px] rounded-lg bg-[#d4532b] hover:bg-[#e15e35] text-white text-xs font-semibold cursor-pointer"
                   >
-                    Open Reel
+                    {newReelKind === 'group' ? 'Open Group Reel' : 'Open Reel'}
                   </button>
                 </form>
               )}
@@ -754,8 +962,11 @@ export const DriftWorkspace: React.FC<DriftWorkspaceProps> = ({
                         }`}
                       >
                         <div className="flex items-center justify-between gap-2">
-                          <span className="text-sm font-semibold text-[#f6f0ea] truncate">
-                            {displayLabel}
+                          <span className="text-sm font-semibold text-[#f6f0ea] truncate flex items-center gap-1.5">
+                            {contact.isGroup && (
+                              <Users className="w-3.5 h-3.5 text-[#d4532b] shrink-0" />
+                            )}
+                            <span className="truncate">{displayLabel}</span>
                           </span>
                           <span className="font-drift-mono text-[11px] text-[#8f8277] shrink-0">
                             {decayHours}h
@@ -839,14 +1050,25 @@ export const DriftWorkspace: React.FC<DriftWorkspaceProps> = ({
               </button>
 
               {showSecurityControls && (
-                <button
-                  type="button"
-                  onClick={onOpenRevealRule}
-                  className="hover:text-[#f6f0ea] flex items-center gap-1.5 cursor-pointer"
-                >
-                  <MousePointerClick className="w-3.5 h-3.5 text-[#d4532b]" />
-                  <span>Reveal Rule</span>
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={onOpenRevealRule}
+                    className="hover:text-[#f6f0ea] flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <MousePointerClick className="w-3.5 h-3.5 text-[#d4532b]" />
+                    <span>Reveal Rule</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={onOpenApiKey}
+                    className="hover:text-[#f6f0ea] flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <KeyRound className="w-3.5 h-3.5 text-[#d4532b]" />
+                    <span>Change API Key</span>
+                  </button>
+                </>
               )}
 
               {showSecurityControls && (
@@ -934,15 +1156,27 @@ export const DriftWorkspace: React.FC<DriftWorkspaceProps> = ({
                 </button>
               )}
               {showSecurityControls && (
-                <button
-                  type="button"
-                  onClick={onOpenRevealRule}
-                  className="min-h-[32px] px-2.5 py-1 rounded-full border border-[#2f2722] bg-[#1a1512] hover:border-[#d4532b] text-xs text-[#cbbeb3] hover:text-[#f6f0ea] font-drift-mono flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                  title={revealRule.summary}
-                >
-                  <MousePointerClick className="w-3.5 h-3.5 text-[#d4532b]" />
-                  <span>Reveal rule</span>
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={onOpenRevealRule}
+                    className="min-h-[32px] px-2.5 py-1 rounded-full border border-[#2f2722] bg-[#1a1512] hover:border-[#d4532b] text-xs text-[#cbbeb3] hover:text-[#f6f0ea] font-drift-mono flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    title={revealRule.summary}
+                  >
+                    <MousePointerClick className="w-3.5 h-3.5 text-[#d4532b]" />
+                    <span>Reveal rule</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={onOpenApiKey}
+                    className="min-h-[32px] px-2.5 py-1 rounded-full border border-[#2f2722] bg-[#1a1512] hover:border-[#d4532b] text-xs text-[#cbbeb3] hover:text-[#f6f0ea] font-drift-mono flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    title="Change your personal Gemini API key"
+                  >
+                    <KeyRound className="w-3.5 h-3.5 text-[#d4532b]" />
+                    <span>Change API Key</span>
+                  </button>
+                </>
               )}
               <span className="font-drift-mono text-xs text-[#8f8277] whitespace-nowrap shrink-0">
                 {decayHours}h decay
@@ -969,18 +1203,16 @@ export const DriftWorkspace: React.FC<DriftWorkspaceProps> = ({
             ) : (
               messages.map((msg) => {
                 const msgId = String(msg.id);
-                const isSent = String(msg.sender_email).trim().toLowerCase() === me;
-                const hasHiddenPayload = Boolean(
-                  msg.secret_payload && msg.secret_payload !== msg.cover_message
-                );
+                const senderEmail = String(msg.sender_email).trim().toLowerCase();
+                const isSent = senderEmail === me;
+                const decoded = parseStoredPayload(msg);
+                const hasHiddenPayload = decoded.hasHiddenPayload;
                 const isRevealed = Boolean(revealedMap[msgId]) && hasHiddenPayload;
                 const isLiked = Boolean(likedMap[msgId]);
                 const isLikeMode = revealRule.triggerType === 'like_reaction' && hasHiddenPayload;
                 const LikeIcon = revealRule.likeIcon === 'thumbsup' ? ThumbsUp : Heart;
 
-                const senderName = isSent
-                  ? myDisplayName
-                  : activeChatDisplayName || 'Contact';
+                const senderName = resolveSenderDisplay(senderEmail);
 
                 const createdMs = msg.created_at ? new Date(msg.created_at).getTime() : Date.now();
                 const elapsedMs = Math.max(0, nowMs - createdMs);
@@ -1070,7 +1302,7 @@ export const DriftWorkspace: React.FC<DriftWorkspaceProps> = ({
                                 <span>Secret payload</span>
                               </div>
                               <p className="text-sm text-[#ffffff] leading-relaxed whitespace-pre-wrap break-words">
-                                {msg.secret_payload}
+                                {decoded.secretText}
                               </p>
                             </div>
                           ) : (
@@ -1273,10 +1505,8 @@ export const DriftWorkspace: React.FC<DriftWorkspaceProps> = ({
 
           {activeBranchParent && (() => {
             const parentId = String(activeBranchParent.id);
-            const hasParentHiddenPayload = Boolean(
-              activeBranchParent.secret_payload &&
-                activeBranchParent.secret_payload !== activeBranchParent.cover_message
-            );
+            const decodedParent = parseStoredPayload(activeBranchParent);
+            const hasParentHiddenPayload = decodedParent.hasHiddenPayload;
             const isParentRevealed = Boolean(revealedMap[parentId]) && hasParentHiddenPayload;
             const isParentLiked = Boolean(likedMap[parentId]);
             const isLikeMode =
@@ -1286,9 +1516,7 @@ export const DriftWorkspace: React.FC<DriftWorkspaceProps> = ({
               <div className="p-4 border-b border-[#27201c] bg-[#161210] space-y-1.5 shrink-0">
                 <div className="flex items-center justify-between text-[11px] font-drift-mono">
                   <span className="text-[#d4532b]">
-                    {String(activeBranchParent.sender_email).trim().toLowerCase() === me
-                      ? myDisplayName
-                      : activeChatDisplayName || 'Contact'}
+                    {resolveSenderDisplay(String(activeBranchParent.sender_email || ''))}
                   </span>
                   <div className="flex items-center gap-2">
                     {isLikeMode && (
@@ -1339,7 +1567,7 @@ export const DriftWorkspace: React.FC<DriftWorkspaceProps> = ({
                         <span>Secret payload</span>
                       </div>
                       <p className="text-xs sm:text-sm text-white leading-relaxed whitespace-pre-wrap break-words">
-                        {activeBranchParent.secret_payload}
+                        {decodedParent.secretText}
                       </p>
                     </div>
                   ) : (

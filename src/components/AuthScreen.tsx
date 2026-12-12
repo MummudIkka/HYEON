@@ -202,8 +202,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
 
       const vault = await fetchLatestAccountVault(cleanEmail);
       const savedKey =
+        (typeof vault?.geminiApiKey === 'string' && vault.geminiApiKey.trim()) ||
         (typeof data.gemini_api_key === 'string' && data.gemini_api_key.trim()) ||
-        vault?.geminiApiKey ||
         '';
 
       const normalizedUser: MchatUser = {

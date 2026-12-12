@@ -27,6 +27,8 @@ export interface MchatContact {
   lastCoverMessage: string;
   lastTimestamp: string;
   lastCreatedAtMs: number;
+  isGroup?: boolean;
+  groupMembers?: string[];
 }
 
 export type RevealTriggerType =
@@ -101,12 +103,19 @@ export interface DriftBranchNote {
   createdAt: string;
 }
 
+export type ChatToneStyle = 'casual' | 'professional';
+
 export interface ChatMaskingConfig {
   enabled: boolean;
   displayName?: string;
   presetId?: string;
   presetLabel?: string;
   personaPrompt: string;
+  toneStyle?: ChatToneStyle;
+  ageProfile?: string;
+  regionHint?: string;
+  isGroup?: boolean;
+  groupMembers?: string[];
   updatedAt?: string;
 }
 

@@ -131,58 +131,90 @@ async function generateWithModelFallback(
     { model: 'gemini-3.5-flash-lite', thinkingLevel: ThinkingLevelEnum.MINIMAL },
   ];
 
+  const attemptSequence =
+    Array.isArray(baseConfig.tools) && baseConfig.tools.length > 0
+      ? [
+          { withTools: true },
+          { withTools: false },
+        ]
+      : [{ withTools: false }];
+
   let lastError: any = null;
 
-  for (const candidate of candidates) {
-    try {
-      const config = { ...baseConfig };
-      if (candidate.thinkingLevel !== undefined) {
-        config.thinkingConfig = { thinkingLevel: candidate.thinkingLevel };
-      }
+  for (const pass of attemptSequence) {
+    for (const candidate of candidates) {
+      try {
+        const config: Record<string, any> = { ...baseConfig };
+        if (!pass.withTools) {
+          delete config.tools;
+        }
+        if (candidate.thinkingLevel !== undefined) {
+          config.thinkingConfig = { thinkingLevel: candidate.thinkingLevel };
+        }
 
-      const response = await client.models.generateContent({
-        model: candidate.model,
-        contents,
-        config,
-      });
+        const response = await client.models.generateContent({
+          model: candidate.model,
+          contents,
+          config,
+        });
 
-      return {
-        text: response.text?.trim() || '',
-        modelUsed: candidate.model,
-      };
-    } catch (err: any) {
-      lastError = err;
-      const msg = String(err?.message || '').toLowerCase();
-      const status = Number(err?.status || err?.code || 0);
+        const rawText = response.text?.trim() || '';
+        if (rawText) {
+          return {
+            text: rawText,
+            modelUsed: pass.withTools ? `${candidate.model}+search` : candidate.model,
+          };
+        }
+      } catch (err: any) {
+        lastError = err;
+        const msg = String(err?.message || '').toLowerCase();
+        const status = Number(err?.status || err?.code || 0);
 
-      // Immediately fail on invalid API key / permission / quota errors
-      if (
-        status === 401 ||
-        status === 403 ||
-        status === 429 ||
-        msg.includes('api key not valid') ||
-        msg.includes('api_key_invalid') ||
-        msg.includes('permission_denied')
-      ) {
-        throw err;
-      }
+        // Immediately fail on invalid API key / permission / quota errors
+        if (
+          status === 401 ||
+          status === 403 ||
+          status === 429 ||
+          msg.includes('api key not valid') ||
+          msg.includes('api_key_invalid') ||
+          msg.includes('permission_denied')
+        ) {
+          throw err;
+        }
 
-      // Only fall back when the model name or thinkingConfig isn't supported for this key/endpoint
-      const isModelOrParamFallback =
-        status === 404 ||
-        status === 400 ||
-        msg.includes('not found') ||
-        msg.includes('not supported') ||
-        msg.includes('thinking') ||
-        msg.includes('invalid argument');
+        const isModelOrParamFallback =
+          status === 404 ||
+          status === 400 ||
+          msg.includes('not found') ||
+          msg.includes('not supported') ||
+          msg.includes('thinking') ||
+          msg.includes('search') ||
+          msg.includes('tool') ||
+          msg.includes('invalid argument');
 
-      if (!isModelOrParamFallback) {
-        throw err;
+        if (!isModelOrParamFallback) {
+          throw err;
+        }
       }
     }
   }
 
   throw lastError || new Error('Gemini API request failed.');
+}
+
+function cleanGroundedCoverText(raw: string): string {
+  const combinedLines = raw
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .join(' ');
+  return combinedLines
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '$1')
+    .replace(/\s*\[\d+(?:[\s,-]+\d+)*\]/g, '')
+    .replace(/^\[?(ME|THEM|YOU)\]?:\s*/i, '')
+    .replace(/^["'`]+|["'`]+$/g, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
 }
 
 app.post('/api/gemini/generate-cover', async (req: Request, res: Response) => {
@@ -195,6 +227,16 @@ app.post('/api/gemini/generate-cover', async (req: Request, res: Response) => {
       maskingPersona,
       senderLabel,
       partnerLabel,
+      toneStyle,
+      ageProfile,
+      regionHint,
+      localDateTimeIso,
+      localDayOfWeek,
+      localTimeFormatted,
+      tomorrowDayOfWeek,
+      timeZone,
+      isGroup,
+      groupMemberNames,
     } = req.body || {};
 
     if (!secretPayload || typeof secretPayload !== 'string') {
@@ -212,12 +254,18 @@ app.post('/api/gemini/generate-cover', async (req: Request, res: Response) => {
     }
 
     // Build chronological speaker-attributed transcript (up to last 24 turns for full story continuity)
-    const historyTurns: Array<{ role: 'ME' | 'THEM'; text: string }> = [];
+    const historyTurns: Array<{ role: 'ME' | 'THEM'; speaker: string; text: string }> = [];
     if (Array.isArray(recentHistory) && recentHistory.length > 0) {
       for (const item of recentHistory.slice(-24)) {
         if (item && typeof item.text === 'string' && item.text.trim()) {
+          const role = item.role === 'me' ? 'ME' : 'THEM';
+          const speaker =
+            typeof item.senderName === 'string' && item.senderName.trim()
+              ? `${role}:${item.senderName.trim()}`
+              : role;
           historyTurns.push({
-            role: item.role === 'me' ? 'ME' : 'THEM',
+            role,
+            speaker,
             text: item.text.trim(),
           });
         }
@@ -225,7 +273,7 @@ app.post('/api/gemini/generate-cover', async (req: Request, res: Response) => {
     } else if (Array.isArray(recentCovers)) {
       for (const line of recentCovers.slice(-24)) {
         if (typeof line === 'string' && line.trim()) {
-          historyTurns.push({ role: 'THEM', text: line.trim() });
+          historyTurns.push({ role: 'THEM', speaker: 'THEM', text: line.trim() });
         }
       }
     }
@@ -246,6 +294,43 @@ app.post('/api/gemini/generate-cover', async (req: Request, res: Response) => {
         ? maskingPersona.trim()
         : '';
     const personaLower = cleanPersona.toLowerCase();
+    const cleanTone = toneStyle === 'professional' ? 'professional' : 'casual';
+    const cleanAge = typeof ageProfile === 'string' ? ageProfile.trim() : '';
+    const ageLower = cleanAge.toLowerCase();
+    const cleanRegion =
+      typeof regionHint === 'string' && regionHint.trim() ? regionHint.trim() : 'local area';
+
+    const nowDate =
+      typeof localDateTimeIso === 'string' && !Number.isNaN(Date.parse(localDateTimeIso))
+        ? new Date(localDateTimeIso)
+        : new Date();
+    const todayLabel =
+      typeof localDayOfWeek === 'string' && localDayOfWeek.trim()
+        ? localDayOfWeek.trim()
+        : nowDate.toLocaleDateString('en-US', {
+            weekday: 'long',
+            month: 'short',
+            day: 'numeric',
+            year: 'numeric',
+          });
+    const timeLabel =
+      typeof localTimeFormatted === 'string' && localTimeFormatted.trim()
+        ? localTimeFormatted.trim()
+        : nowDate.toLocaleTimeString('en-US', {
+            hour: 'numeric',
+            minute: '2-digit',
+            hour12: true,
+          });
+    const tomorrowLabel =
+      typeof tomorrowDayOfWeek === 'string' && tomorrowDayOfWeek.trim()
+        ? tomorrowDayOfWeek.trim()
+        : new Date(nowDate.getTime() + 86400000).toLocaleDateString('en-US', {
+            weekday: 'long',
+            month: 'short',
+            day: 'numeric',
+          });
+    const cleanTz = typeof timeZone === 'string' && timeZone.trim() ? timeZone.trim() : 'UTC';
+
     const isClassmatePersona =
       /\b(classmate|class\s*mate|school|college|uni|university|student|lecture|study|notes|homework|campus|semester)\b/.test(
         personaLower
@@ -258,105 +343,158 @@ app.post('/api/gemini/generate-cover', async (req: Request, res: Response) => {
       /\b(uncle|aunt|relative|cousin|family|brother|sister|mom|dad|grandpa|grandma|nephew|niece)\b/.test(
         personaLower
       );
+    const numericAgeMatch = `${cleanAge} ${cleanPersona}`.match(/\b(1[3-9]|2[0-6])\s*(?:yo|yr|yrs|years?)?\b/i);
+    const isGenZVoice =
+      cleanTone !== 'professional' &&
+      !isTeacherPersona &&
+      !isRelativePersona &&
+      (isClassmatePersona ||
+        Boolean(numericAgeMatch) ||
+        /\b(gen-?z|teen|high school|freshman|sophomore|junior|senior|young|15|16|17|18|19|20|21|22|23|24|25)\b/.test(
+          `${ageLower} ${personaLower}`
+        ));
 
     const cleanSenderName =
       typeof senderLabel === 'string' && senderLabel.trim() ? senderLabel.trim() : 'User';
     const cleanPartnerName =
       typeof partnerLabel === 'string' && partnerLabel.trim() ? partnerLabel.trim() : 'Contact';
+    const groupParticipantsText =
+      Boolean(isGroup) && Array.isArray(groupMemberNames) && groupMemberNames.length > 0
+        ? groupMemberNames.filter((n: unknown) => typeof n === 'string' && n.trim()).join(', ')
+        : '';
 
     const lastTurn = historyTurns[historyTurns.length - 1];
-    const recentTextsList = historyTurns.map((t) => `[${t.role}]: ${t.text}`).join('\n');
+    const recentTextsList = historyTurns.map((t) => `[${t.speaker}]: ${t.text}`).join('\n');
 
-    const personaStarterPool = isClassmatePersona
-      ? [
-          'asking if they copied down the last two slides from today’s lecture and offering to send your notes',
-          'sharing the cleaned-up math/biology class notes and checking what chapter is on Friday’s quiz',
-          'sending a quick note summary from 3rd period and asking about tonight’s homework problem #4',
-          'checking if they got the lab sheet PDF you uploaded to the shared folder',
-        ]
-      : isTeacherPersona
-      ? [
-          'following up on yesterday’s assignment rubric and checking if page 2 needs clarification',
-          'sharing a quick note about tomorrow’s class schedule and extra review questions',
-          'asking whether they received the updated syllabus reading list and practice worksheet',
-        ]
-      : isRelativePersona
-      ? [
-          'checking in on everyone at home and asking what time dinner/the weekend visit starts',
-          'asking whether they need anything picked up on the way over this weekend',
-          'following up about a family photo, recipe, or cousin’s update from earlier this week',
-        ]
-      : [
-          'picking up dinner or lunch plans',
-          'a class assignment, slide deck, or meeting update',
-          'weekend hangout timing or coffee plans',
-          'traffic, commute, or running an errand',
-          'groceries or splitting a bill',
-        ];
+    const personaStarterPool =
+      cleanTone === 'professional'
+        ? [
+            `checking whether tomorrow's (${tomorrowLabel}) schedule or regional holiday impacts the team handoff`,
+            `following up on the shared deck and asking if everyone is aligned before ${timeLabel} wrap-up`,
+            `discussing a local coffee/lunch spot near the office in ${cleanRegion} for tomorrow's client sync`,
+          ]
+        : isClassmatePersona
+        ? [
+            `asking if tomorrow (${tomorrowLabel}) is off/half-day in ${cleanRegion} or if morning classes are still on, and offering class notes`,
+            `mentioning a real nearby cafe/hangout spot in ${cleanRegion} after class and sharing cleaned-up lecture notes`,
+            `sending a quick summary from today's lecture and checking what chapter is on the next quiz`,
+            `checking if they saw the lab sheet PDF in the shared folder`,
+          ]
+        : isTeacherPersona
+        ? [
+            `following up on yesterday's assignment rubric and whether tomorrow's (${tomorrowLabel}) regional schedule changes class timing`,
+            `sharing a quick note about syllabus reading pages and extra review questions`,
+            `asking whether they received the updated practice worksheet`,
+          ]
+        : isRelativePersona
+        ? [
+            `checking in on everyone at home and asking about tomorrow's (${tomorrowLabel}) weekend/holiday dinner plans in ${cleanRegion}`,
+            `mentioning local weather/traffic in ${cleanRegion} and asking whether anything needs picking up on the way`,
+            `following up about a family photo, recipe, or cousin's update from earlier this week`,
+          ]
+        : [
+            `asking if they tried a specific popular cafe or food spot in ${cleanRegion} recently`,
+            `reacting to today's local weather or weekend/holiday timing (${tomorrowLabel}) in ${cleanRegion}`,
+            `coffee/dinner plans or running a quick local errand`,
+          ];
 
     const topicHint =
       personaStarterPool[
         Math.abs(secretPayload.length * 13 + Date.now()) % personaStarterPool.length
       ];
 
+    const toneDirective =
+      cleanTone === 'professional'
+        ? `TONE REGISTER: PROFESSIONAL.
+- Use authentic, crisp workplace/academic messaging tone (like Slack, Teams, or work SMS): clear phrasing, natural contractions allowed ("we'll", "didn't"), realistic project/schedule/meeting/calendar details, NO slang or sloppy texting.`
+        : `TONE REGISTER: CASUAL REAL HUMAN.
+- Write like an actual person texting on their phone—natural contractions, casual flow, occasional imperfect capitalization or light conversational fragments ("wait", "yeah", "tbh", "did u"). NEVER sound like a polished AI paragraph.`;
+
+    const ageVoiceDirective = cleanAge
+      ? `AGE / VOICE PROFILE: "${cleanAge}". Match this exact age group's vocabulary, pacing, cultural references, and texting habits.`
+      : isGenZVoice
+      ? 'AGE / VOICE PROFILE: High-school / college Gen-Z peer (approx. 16-23).'
+      : '';
+
+    const genZDirective = isGenZVoice
+      ? `GEN-Z CADENCE & SLANG:
+- Because this persona is a peer/classmate/Gen-Z voice in casual mode, write with genuine Gen-Z texting cadence: mostly lowercase or unforced casing, rapid conversational rhythm, and natural restraint (0 to 2 organic slang terms ONLY where natural, like "fr", "ngl", "lowkey", "bet", "rn", "tbh", "wdym", "wait no", "deadass", "valid"—NEVER force awkward slang stacks).`
+      : '';
+
+    const groupDirective = isGroup
+      ? `CHAT FORMAT: GROUP CHAT ("${cleanPartnerName}"${groupParticipantsText ? ` with ${groupParticipantsText}` : ''}).
+- [ME] is texting inside an active multi-person group thread. Address the group naturally ("guys", "y'all", "anyone", "who has...") or reply directly to the latest message while keeping everyone included.`
+      : `CHAT FORMAT: 1-ON-1 CHAT (${cleanSenderName} as [ME], messaging ${cleanPartnerName} as [THEM]).`;
+
+    const realWorldContextBlock = `LIVE REAL-WORLD TIME & PLACE CONTEXT:
+- Current Date: ${todayLabel}
+- Current Local Time: ${timeLabel} (${cleanTz})
+- Tomorrow: ${tomorrowLabel}
+- Region / City: ${cleanRegion}
+- GROUNDING INSTRUCTION: You have Google Search enabled. When natural to the conversation (and WITHOUT forcing random trivia), use real live awareness of ${cleanRegion} for ${todayLabel} / ${tomorrowLabel}:
+  * Check if schools, colleges, or offices have a holiday, weekend break, festival, or schedule shift today or tomorrow (${tomorrowLabel}) in ${cleanRegion}.
+  * Know real local weather, current everyday local news/events/sports/exams, or actual real cafes, bakeries, study spots, or food chains in ${cleanRegion} (e.g., "did u try that cafe in [neighborhood/spot]?" or "wait is tomorrow off for [real local holiday] or do we still have morning class?").
+  * CRITICAL: Only bring up a holiday, weather, cafe, or news item if it fits smoothly into the ongoing story or opens an unstarted thread naturally. Never sound like an encyclopedia or news anchor.`;
+
     const personaDirective = cleanPersona
       ? `USER-DEFINED RELATIONSHIP & MASKING PERSONA:
 "${cleanPersona}"
-(${cleanSenderName} is [ME], messaging ${cleanPartnerName} who is [THEM].)
+${groupDirective}
+${toneDirective}
+${ageVoiceDirective}
+${genZDirective}
 - Stay 100% faithful to this exact relationship, voice, vocabulary, and everyday world across every single message.
 ${
   isClassmatePersona
-    ? '- CLASSMATE REALISM & NOTES: Sound like a genuine school/college classmate texting on their phone (natural casual phrasing, specific subjects/periods/pages). Whenever it fits naturally into the ongoing thread, include sending, attaching, sharing, or asking about class notes, notebook photos, study sheets, PDFs, or shared doc links (e.g., "just sent over the bio notes from 4th period, lmk if page 2 is blurry" or "uploading the chem formula sheet now"). Make note-sharing feel organic and progressive—if notes were offered earlier, follow up on them!'
+    ? '- CLASSMATE REALISM & NOTES: Sound like an actual student texting on their phone. Whenever it fits naturally into the ongoing thread, include sending, attaching, sharing, or asking about class notes, notebook photos, study sheets, PDFs, or shared doc links (e.g. "just sent over the bio notes from earlier, lmk if page 2 is blurry"). Make note-sharing progressive—follow up if notes were promised earlier!'
     : isTeacherPersona
-    ? '- TEACHER REALISM: Keep the tone authentically academic yet natural for messaging (assignments, grading feedback, office hours, reading pages, handouts, quiz prep) without sounding stiff or robotic.'
+    ? '- TEACHER REALISM: Authentically academic yet human messaging (assignments, rubrics, office hours, reading pages, handouts, schedule changes).'
     : isRelativePersona
-    ? '- FAMILY/RELATIVE REALISM: Keep the tone warm, conversational, and authentically familial (checking on family members, weekend plans, home errands, food/recipes, travel updates).'
-    : '- Stay deeply grounded in this exact persona’s realistic daily situations, specifics, and texting rhythm.'
+    ? '- FAMILY/RELATIVE REALISM: Warm, grounded familial check-ins (family updates, weekend/holiday meals, local errands, weather, recipes).'
+    : '- Stay deeply grounded in this exact persona’s real daily life and texting rhythm.'
 }`
-      : `PERSONA:
-Two real everyday acquaintances/friends (${cleanSenderName} as [ME], ${cleanPartnerName} as [THEM]) texting naturally.`;
+      : `${groupDirective}
+${toneDirective}
+${ageVoiceDirective}
+${genZDirective}`;
 
-    const systemPrompt = `You write hyper-realistic, natural everyday text messages in an ongoing real conversation.
+    const systemPrompt = `You write hyper-realistic, forensically indistinguishable everyday text messages in an ongoing real conversation. Even an FBI linguist inspecting the transcript from top to bottom must find zero AI telltales, zero robotic transitions, and 100% authentic human continuity.
 Your job is to output the NEXT single text message sent by [ME].
 
 ${personaDirective}
 
+${realWorldContextBlock}
+
 STRICT RULES:
 1. CONTINUOUS STORY & DEEP CONTEXT MEMORY:
-   - Carefully read the ENTIRE previous masked conversation transcript from top to bottom BEFORE writing.
-   - Understand the exact ongoing story: what happened earlier, what was promised (e.g., sending notes, showing up at a time, checking a question, picking something up), and what was just asked or said in the most recent turns.
-   - Your message MUST logically continue and advance that exact same story—like two real humans messaging over minutes/hours, never resetting to random small talk.
-   - If [THEM] asked a question or reacted last, [ME] MUST directly answer, react, or follow up on that exact point.
-   - If [ME] spoke last (sending two or more texts in a row), write a natural consecutive follow-up from [ME] building directly on [ME]'s previous message (e.g., adding a detail, sending the promised notes, clarifying timing)—NEVER answer yourself as if someone else spoke.
-   - Only if the transcript is completely empty, open the story naturally around: ${topicHint}.
-2. HYPER-REALISM & ZERO REPETITION:
-   - Include authentic, mundane real-life specificity (page numbers, period/class names, timestamps, filenames like "ch4_notes.pdf", everyday reactions) matching the persona's real texting habits.
-   - NEVER repeat greetings, phrases, excuses, or sentence templates from earlier in the transcript.
-   - NEVER use robotic AI filler ("just checking in", "hope you're doing well", "let me know if you have questions").
+   - Read the ENTIRE previous masked conversation transcript carefully from top to bottom BEFORE writing.
+   - Track every active detail: questions asked, cafes/places mentioned, notes promised, tomorrow's holiday/schedule plans, errands, and mood.
+   - Your message MUST logically advance that exact ongoing thread—never reset to unrelated small talk.
+   - If another speaker asked a question or reacted last, [ME] MUST directly answer, react, or build on that exact point.
+   - If [ME] spoke last (consecutive messages), write a natural follow-up addendum from [ME] (never answer yourself).
+   - Only if the transcript is completely empty, open naturally around: ${topicHint}.
+2. ANTI-DETECTION HUMAN AUTHENTICITY:
+   - Use concrete real-world specificity (real local spot names in ${cleanRegion}, actual day/time awareness around ${timeLabel} / ${tomorrowLabel}, specific page numbers or filenames).
+   - NEVER repeat greetings, sentence structures, or phrases from earlier in the transcript.
+   - NEVER use AI clichés ("just checking in", "hope you're doing well", "sounds great!", "let me know if you need anything", "I totally understand").
+   - NEVER output citations like [1], [2], URLs, or markdown links.
 3. TOTAL SECRECY:
-   - You are given a hidden note's conversational weight ONLY (${lengthBucket}, ${isUrgent ? 'slightly time-sensitive tone' : 'relaxed everyday tone'}).
-   - COMPLETELY IGNORE the actual words, names, numbers, or literal meaning of the hidden note. Never leak or hint at any word from it.
+   - Match ONLY the hidden note's conversational weight (${lengthBucket}, ${isUrgent ? 'slightly time-sensitive tone' : 'relaxed everyday tone'}).
+   - COMPLETELY IGNORE every actual word, name, number, or meaning inside the hidden note. Zero leakage.
 4. FORMAT:
-   - Output ONLY the single plain text message string (no "[ME]:", no quotes, no options, no bullet points, no markdown).`;
+   - Output ONLY the single plain text message string (no "[ME]:", no speaker prefix, no quotes, no options).`;
 
     const promptContent =
       historyTurns.length > 0
-        ? `PREVIOUSLY MASKED CONVERSATION TRANSCRIPT (READ CAREFULLY TO CONTINUE THE EXACT STORY):\n${recentTextsList}\n\nLatest speaker: [${lastTurn.role}].\nHidden note conversational profile: ${lengthBucket}, tone=${isUrgent ? 'time-sensitive' : 'casual'}.\nHidden note (IGNORE literal meaning completely, match ONLY tone/length): "${secretPayload}"\n\nWrite ONLY the next continuous, hyper-realistic text message from [ME]:`
-        : `No prior messages in this chat yet.\nHidden note conversational profile: ${lengthBucket}, tone=${isUrgent ? 'time-sensitive' : 'casual'}.\nHidden note (IGNORE literal meaning completely, match ONLY tone/length): "${secretPayload}"\n\nWrite ONLY one natural, hyper-realistic opening text message from [ME] fitting the persona (${topicHint}):`;
+        ? `PREVIOUSLY MASKED CONVERSATION TRANSCRIPT (READ CAREFULLY TO CONTINUE THE EXACT STORY):\n${recentTextsList}\n\nLatest speaker: [${lastTurn.speaker}].\nHidden note conversational profile: ${lengthBucket}, tone=${isUrgent ? 'time-sensitive' : cleanTone}.\nHidden note (IGNORE literal meaning completely, match ONLY tone/length): "${secretPayload}"\n\nWrite ONLY the next continuous, hyper-realistic text message from [ME]:`
+        : `No prior messages in this chat yet.\nHidden note conversational profile: ${lengthBucket}, tone=${isUrgent ? 'time-sensitive' : cleanTone}.\nHidden note (IGNORE literal meaning completely, match ONLY tone/length): "${secretPayload}"\n\nWrite ONLY one natural, hyper-realistic opening text message from [ME] fitting the persona and ${cleanRegion} context (${topicHint}):`;
 
     const { text, modelUsed } = await generateWithModelFallback(client, promptContent, {
       systemInstruction: systemPrompt,
+      tools: [{ googleSearch: {} }],
     });
 
-    const combinedLines = text
-      .split('\n')
-      .map((line) => line.trim())
-      .filter(Boolean)
-      .join(' ');
-    const coverText = combinedLines
-      .replace(/^\[?(ME|THEM|YOU)\]?:\s*/i, '')
-      .replace(/^["'`]+|["'`]+$/g, '')
-      .trim();
+    const coverText = cleanGroundedCoverText(text);
 
     if (!coverText) {
       res.status(500).json({ error: 'Gemini returned an empty cover response.' });

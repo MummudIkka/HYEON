@@ -4,27 +4,44 @@ import {
   Eye,
   EyeOff,
   Heart,
+  KeyRound,
   Loader2,
   Lock,
   MessageSquare,
   MousePointerClick,
   Send,
   ThumbsUp,
+  Users,
 } from 'lucide-react';
 import { isDbConfigured, supabase } from '../supabaseClient.js';
-import { ChatMaskingConfig, MchatMessage, MchatUser, RevealRuleConfig } from '../types';
+import {
+  ChatMaskingConfig,
+  KnownPersonProfile,
+  MchatMessage,
+  MchatUser,
+  RevealRuleConfig,
+} from '../types';
 import { generateMchatCoverMessage } from '../utils/geminiCover';
+import {
+  isGroupChatId,
+  normalizeGroupMembers,
+  parseStoredPayload,
+  serializeGroupPayload,
+} from '../utils/groupMessages';
 
 interface ChatWindowProps {
   currentUser: MchatUser;
   activeChatEmail: string | null;
   activeChatDisplayName: string;
+  activeGroupMembers?: string[];
+  knownProfiles?: KnownPersonProfile[];
   messages: MchatMessage[];
   revealRule: RevealRuleConfig;
   chatMaskingConfig: ChatMaskingConfig;
   showSecurityControls?: boolean;
   onSecretKeywordInput?: (text: string) => boolean;
   onOpenRevealRule: () => void;
+  onOpenApiKey: () => void;
   onOpenMaskingSetup?: () => void;
   onBackToContacts: () => void;
   onMessageAppended: (msg: MchatMessage) => void;
@@ -35,12 +52,15 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
   currentUser,
   activeChatEmail,
   activeChatDisplayName,
+  activeGroupMembers = [],
+  knownProfiles = [],
   messages,
   revealRule,
   chatMaskingConfig,
   showSecurityControls = true,
   onSecretKeywordInput,
   onOpenRevealRule,
+  onOpenApiKey,
   onOpenMaskingSetup,
   onBackToContacts,
   onMessageAppended,
@@ -59,6 +79,40 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
   const scrollAnchorRef = useRef<HTMLDivElement>(null);
 
   const me = currentUser.email.trim().toLowerCase();
+  const isGroupChat = Boolean(
+    activeChatEmail && (isGroupChatId(activeChatEmail) || chatMaskingConfig.isGroup)
+  );
+  const resolvedGroupMembers = React.useMemo(
+    () =>
+      normalizeGroupMembers(
+        activeGroupMembers.length > 0
+          ? activeGroupMembers
+          : chatMaskingConfig.groupMembers || [],
+        me
+      ),
+    [activeGroupMembers, chatMaskingConfig.groupMembers, me]
+  );
+
+  const resolveSenderDisplay = useCallback(
+    (senderEmail: string): string => {
+      const clean = senderEmail.trim().toLowerCase();
+      if (clean === me) {
+        return currentUser.username || currentUser.display_name || 'You';
+      }
+      if (chatMaskingConfig.enabled) {
+        const peerIndex = resolvedGroupMembers
+          .filter((m) => m !== me)
+          .indexOf(clean);
+        return peerIndex >= 0 ? `Member ${peerIndex + 1}` : 'Member';
+      }
+      const matched = knownProfiles.find(
+        (p) => p.email.trim().toLowerCase() === clean
+      );
+      if (matched?.name) return matched.name;
+      return clean.split('@')[0] || 'Member';
+    },
+    [me, currentUser.username, currentUser.display_name, chatMaskingConfig.enabled, resolvedGroupMembers, knownProfiles]
+  );
 
   useEffect(() => {
     const timers = timersRef.current;
@@ -248,11 +302,6 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
     if (!isDbConfigured) {
       const msg = 'Missing VITE_SUPABASE_URL or VITE_SUPABASE_ANON_KEY.';
       onSupabaseError(`Message Send Failed: ${msg}`);
-      try {
-        alert('Message Send Failed: ' + msg);
-      } catch {
-        // Ignore if alerts are blocked by iframe sandbox
-      }
       return;
     }
 
@@ -261,16 +310,25 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
     const recentHistory = messages
       .slice(-24)
       .filter((m) => Boolean(m.cover_message && m.cover_message.trim()))
-      .map((m) => ({
-        role: (String(m.sender_email).trim().toLowerCase() === cleanSender
-          ? 'me'
-          : 'them') as 'me' | 'them',
-        text: m.cover_message.trim(),
-      }));
+      .map((m) => {
+        const sender = String(m.sender_email).trim().toLowerCase();
+        const isMine = sender === cleanSender;
+        return {
+          role: (isMine ? 'me' : 'them') as 'me' | 'them',
+          text: m.cover_message.trim(),
+          senderName: isGroupChat ? resolveSenderDisplay(sender) : undefined,
+        };
+      });
 
     setIsSending(true);
 
     try {
+      const groupMemberNames = isGroupChat
+        ? resolvedGroupMembers
+            .filter((m) => m !== cleanSender)
+            .map((m) => resolveSenderDisplay(m))
+        : undefined;
+
       const generatedCoverText = chatMaskingConfig.enabled
         ? await generateMchatCoverMessage(
             rawSecretText,
@@ -283,9 +341,50 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
                 currentUser.display_name ||
                 'User',
               partnerLabel: activeChatDisplayName || 'Contact',
+              toneStyle: chatMaskingConfig.toneStyle,
+              ageProfile: chatMaskingConfig.ageProfile,
+              regionHint: chatMaskingConfig.regionHint,
+              isGroup: isGroupChat,
+              groupMemberNames,
             }
           )
         : rawSecretText;
+
+      if (isGroupChat) {
+        const otherRecipients = resolvedGroupMembers.filter((m) => m !== cleanSender);
+        const targets = otherRecipients.length > 0 ? otherRecipients : [cleanSender];
+        const storedGroupPayload = serializeGroupPayload(rawSecretText, {
+          id: cleanRecipient,
+          name: activeChatDisplayName || 'Group Chat',
+          members: resolvedGroupMembers,
+        });
+
+        const rowsToInsert = targets.map((recipient) => ({
+          sender_email: cleanSender,
+          recipient_email: recipient,
+          cover_message: generatedCoverText,
+          secret_payload: storedGroupPayload,
+        }));
+
+        const { data, error } = await supabase
+          .from('messages')
+          .insert(rowsToInsert)
+          .select();
+
+        if (error) {
+          onSupabaseError(`Message Send Failed: ${error.message}`);
+          return;
+        }
+
+        if (!data || data.length === 0) {
+          onSupabaseError('Message Send Failed: No row returned from Supabase insert.');
+          return;
+        }
+
+        onMessageAppended(data[0] as MchatMessage);
+        setTextInput('');
+        return;
+      }
 
       // Exact database insert into public.messages without optimistic fake messages
       const { data, error } = await supabase
@@ -303,22 +402,12 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
 
       if (error) {
         onSupabaseError(`Message Send Failed: ${error.message}`);
-        try {
-          alert('Message Send Failed: ' + error.message);
-        } catch {
-          // Ignore if alerts are blocked by iframe sandbox
-        }
         return;
       }
 
       if (!data) {
         const msg = 'No row returned from Supabase insert.';
         onSupabaseError(`Message Send Failed: ${msg}`);
-        try {
-          alert('Message Send Failed: ' + msg);
-        } catch {
-          // Ignore if alerts are blocked by iframe sandbox
-        }
         return;
       }
 
@@ -327,11 +416,6 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
     } catch (err: any) {
       const msg = err?.message || 'Unexpected error while sending message.';
       onSupabaseError(`Message Send Failed: ${msg}`);
-      try {
-        alert('Message Send Failed: ' + msg);
-      } catch {
-        // Ignore if alerts are blocked by iframe sandbox
-      }
     } finally {
       setIsSending(false);
     }
@@ -346,7 +430,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
           </div>
           <h2 className="text-base font-semibold text-white">Select a HYEON conversation</h2>
           <p className="text-sm text-slate-400">
-            Choose a contact on the left or enter a person&apos;s name under New Chat.
+            Choose a contact on the left or enter a mail ID under New Chat.
           </p>
         </div>
       </main>
@@ -367,7 +451,11 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
           </button>
 
           <div className="w-9 h-9 rounded-full bg-[#1e232d] border border-white/10 flex items-center justify-center text-sm font-semibold text-purple-300 shrink-0">
-            {(activeChatDisplayName || 'C').charAt(0).toUpperCase()}
+            {isGroupChat ? (
+              <Users className="w-4 h-4" />
+            ) : (
+              (activeChatDisplayName || 'C').charAt(0).toUpperCase()
+            )}
           </div>
 
           <div className="min-w-0">
@@ -375,6 +463,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
               {activeChatDisplayName}
             </h2>
             <p className="text-[11px] text-slate-400 truncate">
+              {isGroupChat ? `${resolvedGroupMembers.length} members · ` : ''}
               {showSecurityControls
                 ? chatMaskingConfig.enabled
                   ? `${chatMaskingConfig.presetLabel || 'LLM Masked'} · ${revealRule.summary}`
@@ -403,16 +492,29 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
           )}
 
           {showSecurityControls && (
-            <button
-              type="button"
-              onClick={onOpenRevealRule}
-              title="Customize how hidden messages open or appear"
-              className="min-h-[36px] px-2.5 sm:px-3 py-1 rounded-full border border-white/15 bg-white/5 hover:bg-white/10 text-xs font-medium text-slate-200 flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <MousePointerClick className="w-3.5 h-3.5 text-purple-300 shrink-0" />
-              <span className="hidden sm:inline">Reveal Rule</span>
-              <span className="sm:hidden">Rule</span>
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={onOpenRevealRule}
+                title="Customize how hidden messages open or appear"
+                className="min-h-[36px] px-2.5 sm:px-3 py-1 rounded-full border border-white/15 bg-white/5 hover:bg-white/10 text-xs font-medium text-slate-200 flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <MousePointerClick className="w-3.5 h-3.5 text-purple-300 shrink-0" />
+                <span className="hidden sm:inline">Reveal Rule</span>
+                <span className="sm:hidden">Rule</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={onOpenApiKey}
+                title="Change your personal Gemini API key"
+                className="min-h-[36px] px-2.5 sm:px-3 py-1 rounded-full border border-white/15 bg-white/5 hover:bg-white/10 text-xs font-medium text-slate-200 flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <KeyRound className="w-3.5 h-3.5 text-purple-300 shrink-0" />
+                <span className="hidden sm:inline">Change API Key</span>
+                <span className="sm:hidden">API Key</span>
+              </button>
+            </>
           )}
 
           <span className="hidden lg:inline text-xs font-mono text-slate-400 tabular-nums shrink-0">
@@ -435,14 +537,16 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
         ) : (
           messages.map((msg) => {
             const msgId = String(msg.id);
-            const isSent = String(msg.sender_email).trim().toLowerCase() === me;
-            const hasHiddenPayload = Boolean(
-              msg.secret_payload && msg.secret_payload !== msg.cover_message
-            );
+            const senderEmail = String(msg.sender_email).trim().toLowerCase();
+            const isSent = senderEmail === me;
+            const decoded = parseStoredPayload(msg);
+            const hasHiddenPayload = decoded.hasHiddenPayload;
             const isRevealed = Boolean(revealedMap[msgId]) && hasHiddenPayload;
             const isLiked = Boolean(likedMap[msgId]);
             const isLikeMode = revealRule.triggerType === 'like_reaction' && hasHiddenPayload;
             const LikeIcon = revealRule.likeIcon === 'thumbsup' ? ThumbsUp : Heart;
+            const incomingSenderLabel =
+              isGroupChat && !isSent ? resolveSenderDisplay(senderEmail) : null;
             const timeLabel = msg.created_at
               ? new Date(msg.created_at).toLocaleTimeString([], {
                   hour: '2-digit',
@@ -456,6 +560,11 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
                 className={`flex w-full ${isSent ? 'justify-end' : 'justify-start'}`}
               >
                 <div className={`flex flex-col max-w-[82%] sm:max-w-[68%] ${isSent ? 'items-end' : 'items-start'}`}>
+                  {incomingSenderLabel && (
+                    <span className="text-[11px] font-medium text-purple-300/90 mb-0.5 px-1">
+                      {incomingSenderLabel}
+                    </span>
+                  )}
                   <div className={`flex items-end gap-2 ${isSent ? 'flex-row-reverse' : 'flex-row'}`}>
                     <button
                       type="button"
@@ -490,7 +599,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
                             </span>
                           </div>
                           <p className="text-sm leading-relaxed whitespace-pre-wrap break-words text-white">
-                            {msg.secret_payload}
+                            {decoded.secretText}
                           </p>
                         </div>
                       ) : (

@@ -23,6 +23,11 @@ export function filterOtherProfiles(
   );
 }
 
+export function isValidEmailAddress(value: string): boolean {
+  const clean = value.trim().toLowerCase();
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean);
+}
+
 export function resolvePersonInput(
   rawInput: string,
   profiles: KnownPersonProfile[],
@@ -70,8 +75,8 @@ export function resolvePersonInput(
     return { status: 'ambiguous', candidates: partialMatches };
   }
 
-  // If user manually typed a full @gmail.com not yet in profiles, allow silently without showing it
-  if (clean.endsWith('@gmail.com') && clean.length > '@gmail.com'.length) {
+  // Accept any valid email address directly
+  if (isValidEmailAddress(clean)) {
     return {
       status: 'matched',
       profile: { email: clean, name: clean.split('@')[0] },
