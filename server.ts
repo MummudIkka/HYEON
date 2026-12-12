@@ -69,7 +69,7 @@ app.get('/api/config-status', (_req: Request, res: Response) => {
     geminiConfigured: false,
     keyMode: 'user_provided',
     model: 'gemini-4-hydrogen',
-    protocol: 'Mchat Steganographic Protocol',
+    protocol: 'HYEON Steganographic Protocol',
     serverTime: new Date().toISOString(),
   });
 });
@@ -629,8 +629,8 @@ app.post('/api/gemini/parse-controls-rule', async (req: Request, res: Response) 
 
 SUPPORTED TRIGGER TYPES:
 1. "always_visible": User explicitly wants the buttons always visible / not hidden (hiddenByDefault: false).
-2. "brand_multi_click": User wants the buttons hidden until they click/tap the app title/logo ("Mchat" or "Drift") N times (e.g., "hide until I click Mchat 3 times" -> requiredCount: 3; "double click the logo" -> requiredCount: 2).
-3. "brand_long_press": User wants the buttons hidden until they press and hold the app title/logo ("Mchat" or "Drift") for N ms (default holdMs: 1200).
+2. "brand_multi_click": User wants the buttons hidden until they click/tap the app title/logo ("HYEON" or "Drift") N times (e.g., "hide until I click HYEON 3 times" -> requiredCount: 3; "double click the logo" -> requiredCount: 2).
+3. "brand_long_press": User wants the buttons hidden until they press and hold the app title/logo ("HYEON" or "Drift") for N ms (default holdMs: 1200).
 4. "header_double_click": User wants the buttons hidden until they double-click the top header bar.
 5. "keyboard_shortcut": User wants a keyboard shortcut like Ctrl+Shift+H or Cmd+Shift+K to toggle visibility (extract ONLY the single lowercase letter into shortcutKey, e.g., 'h' or 'k').
 6. "secret_keyword": User wants to type a secret word/command (e.g., "/admin", "open vault", "1337") in the chat box to reveal the hidden buttons (extract exact secretPhrase, e.g., "/admin").
@@ -769,7 +769,7 @@ async function startServer() {
   }
 
   const server = app.listen(PORT, HOST, () => {
-    console.log(`Mchat server running on http://${HOST}:${PORT}`);
+    console.log(`HYEON server running on http://${HOST}:${PORT}`);
   });
 
   server.on('error', (err) => {

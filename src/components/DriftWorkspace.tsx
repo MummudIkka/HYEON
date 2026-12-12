@@ -635,7 +635,7 @@ export const DriftWorkspace: React.FC<DriftWorkspaceProps> = ({
               <button
                 type="button"
                 onClick={onSwitchToNormal}
-                title="Switch to Normal Mchat Mode"
+                title="Switch to Normal HYEON Mode"
                 className="w-9 h-9 rounded-full bg-[#1e1916] border border-[#2f2722] hover:border-[#d4532b] flex items-center justify-center text-[#d4532b] transition-colors cursor-pointer shrink-0"
               >
                 <Moon className="w-4 h-4" />

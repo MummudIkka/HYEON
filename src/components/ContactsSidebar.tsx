@@ -169,7 +169,7 @@ export const ContactsSidebar: React.FC<ContactsSidebarProps> = ({
       <div className="flex-1 overflow-y-auto divide-y divide-white/5">
         {contacts.length === 0 ? (
           <div className="p-6 text-center text-slate-400 text-sm">
-            No Mchat threads yet. Enter a person&apos;s name above to start chatting.
+            No HYEON threads yet. Enter a person&apos;s name above to start chatting.
           </div>
         ) : (
           contacts.map((contact) => {

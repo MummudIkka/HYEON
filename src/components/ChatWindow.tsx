@@ -344,7 +344,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
           <div className="w-12 h-12 mx-auto rounded-xl bg-[#1e232d] border border-white/10 flex items-center justify-center text-purple-300">
             <Lock className="w-5 h-5" />
           </div>
-          <h2 className="text-base font-semibold text-white">Select an Mchat conversation</h2>
+          <h2 className="text-base font-semibold text-white">Select a HYEON conversation</h2>
           <p className="text-sm text-slate-400">
             Choose a contact on the left or enter a person&apos;s name under New Chat.
           </p>

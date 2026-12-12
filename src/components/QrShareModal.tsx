@@ -68,9 +68,9 @@ export const QrShareModal: React.FC<QrShareModalProps> = ({ isOpen, onClose }) =
             </div>
             <div>
               <h2 id="qr-modal-title" className="text-base font-semibold text-white">
-                Share Mchat Mobile Access
+                Share HYEON Mobile Access
               </h2>
-              <p className="text-xs text-slate-400">Scan to open Mchat on your phone</p>
+              <p className="text-xs text-slate-400">Scan to open HYEON on your phone</p>
             </div>
           </div>
 
@@ -88,7 +88,7 @@ export const QrShareModal: React.FC<QrShareModalProps> = ({ isOpen, onClose }) =
           {qrDataUrl ? (
             <img
               src={qrDataUrl}
-              alt="QR code for Mchat application URL"
+              alt="QR code for HYEON application URL"
               className="w-52 h-52 block"
             />
           ) : (
@@ -105,7 +105,7 @@ export const QrShareModal: React.FC<QrShareModalProps> = ({ isOpen, onClose }) =
               href={MCHAT_APP_URL}
               target="_blank"
               rel="noopener noreferrer"
-              aria-label="Open Mchat URL in new tab"
+              aria-label="Open HYEON URL in new tab"
               className="text-slate-400 hover:text-purple-300 shrink-0"
             >
               <ExternalLink className="w-4 h-4" />
@@ -125,7 +125,7 @@ export const QrShareModal: React.FC<QrShareModalProps> = ({ isOpen, onClose }) =
             ) : (
               <>
                 <Copy className="w-4 h-4" />
-                <span>Copy Mchat Link</span>
+                <span>Copy HYEON Link</span>
               </>
             )}
           </button>

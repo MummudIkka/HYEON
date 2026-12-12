@@ -334,8 +334,8 @@ export async function requestControlsRule(
   const systemInstruction = `You convert a user's natural-language instruction for hiding and revealing the "Reveal Rule" and "Security Camouflage" buttons into a structured JSON configuration.
 SUPPORTED TRIGGER TYPES:
 1. "always_visible" (hiddenByDefault: false)
-2. "brand_multi_click" (click/tap Mchat or Drift title N times)
-3. "brand_long_press" (hold Mchat or Drift title for holdMs)
+2. "brand_multi_click" (click/tap HYEON or Drift title N times)
+3. "brand_long_press" (hold HYEON or Drift title for holdMs)
 4. "header_double_click" (double-click top header bar)
 5. "keyboard_shortcut" (Ctrl+Shift+<letter>, put single lowercase letter in shortcutKey)
 6. "secret_keyword" (exact secretPhrase typed in chat box)

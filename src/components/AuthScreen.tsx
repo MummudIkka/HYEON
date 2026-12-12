@@ -96,7 +96,7 @@ const CONTROLS_HIDE_QUICK_OPTIONS = [
   {
     label: 'Click title 3×',
     prompt:
-      'Hide the Reveal Rule and Security Camouflage buttons until I click the Mchat or Drift title 3 times',
+      'Hide the Reveal Rule and Security Camouflage buttons until I click the HYEON or Drift title 3 times',
   },
   {
     label: '2× click header',
@@ -433,7 +433,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
             <div className="flex items-start justify-between gap-3">
               <div>
                 <h1 className="text-2xl sm:text-3xl font-bold text-[#f6f0ea] font-drift-display tracking-tight">
-                  Mchat
+                  HYEON
                 </h1>
                 <p className="text-xs sm:text-sm text-[#9c8f84] mt-1">
                   Steganographic messaging · Permanent Supabase sync
@@ -906,7 +906,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   value={camouflagePrompt}
                   onChange={(e) => setCamouflagePrompt(e.target.value)}
                   disabled={isLoading}
-                  placeholder="Optional: e.g., Act like a calculator and unlock Mchat when I type 1337 ="
+                  placeholder="Optional: e.g., Act like a calculator and unlock HYEON when I type 1337 ="
                   className="w-full p-2.5 rounded-xl bg-[#120f0d] border border-[#2d2621] focus:border-[#d4532b] focus:outline-none text-xs text-[#f6f0ea] placeholder-[#6c6057] resize-y"
                 />
               </div>
@@ -943,7 +943,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   value={controlsHidePrompt}
                   onChange={(e) => setControlsHidePrompt(e.target.value)}
                   disabled={isLoading}
-                  placeholder="e.g., Hide both buttons until I click Mchat 3 times, or press Ctrl+Shift+H"
+                  placeholder="e.g., Hide both buttons until I click HYEON 3 times, or press Ctrl+Shift+H"
                   className="w-full p-2.5 rounded-xl bg-[#120f0d] border border-[#2d2621] focus:border-[#d4532b] focus:outline-none text-xs text-[#f6f0ea] placeholder-[#6c6057] resize-y"
                 />
               </div>

@@ -52,7 +52,7 @@ export const Header: React.FC<HeaderProps> = ({
             onPointerCancel={onBrandHoldEnd}
             className="text-lg font-bold tracking-tight text-white font-mono whitespace-nowrap shrink-0 bg-transparent border-0 p-0 cursor-default select-none"
           >
-            Mchat
+            HYEON
           </button>
 
           <div

@@ -139,7 +139,7 @@ export const SecurityCamouflageModal: React.FC<SecurityCamouflageModalProps> = (
                 Security Camouflage Protocol
               </h2>
               <p className="text-xs text-slate-400 mt-0.5">
-                AI Camouflage Engine — disguise Mchat behind any interactive app
+                AI Camouflage Engine — disguise HYEON behind any interactive app
               </p>
             </div>
           </div>
@@ -270,7 +270,7 @@ export const SecurityCamouflageModal: React.FC<SecurityCamouflageModalProps> = (
                 value={controlsPrompt}
                 onChange={(e) => setControlsPrompt(e.target.value)}
                 disabled={isUpdatingControls || isGenerating}
-                placeholder="e.g., Hide until I click Mchat 3 times, or keep visible"
+                placeholder="e.g., Hide until I click HYEON 3 times, or keep visible"
                 className="flex-1 min-h-[38px] px-3 py-1.5 rounded-xl bg-[#0b0d13] border border-white/10 focus:border-purple-400 focus:outline-none text-xs text-white placeholder-slate-500"
               />
               <button
