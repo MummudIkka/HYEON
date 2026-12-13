@@ -1,7 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Check, Eye, EyeOff, KeyRound, Loader2, X } from 'lucide-react';
-import { supabase } from '../supabaseClient.js';
+import { Check, CheckCircle2, Eye, EyeOff, KeyRound, Loader2, X } from 'lucide-react';
+import { isDbConfigured, supabase } from '../supabaseClient.js';
 import { MchatUiMode } from '../types';
+import { verifyGeminiApiKey } from '../utils/geminiClientFallback';
 
 interface ApiKeyModalProps {
   isOpen: boolean;
@@ -9,7 +10,7 @@ interface ApiKeyModalProps {
   currentApiKey?: string;
   uiMode: MchatUiMode;
   onClose: () => void;
-  onApiKeySaved: (newKey: string) => void;
+  onApiKeySaved: (newKey: string) => Promise<{ error: any }>;
 }
 
 function maskKeyPreview(key?: string): string {
@@ -30,15 +31,32 @@ export const ApiKeyModal: React.FC<ApiKeyModalProps> = ({
   const [apiKeyInput, setApiKeyInput] = useState('');
   const [showKey, setShowKey] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
+  const [statusLabel, setStatusLabel] = useState('');
+  const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const closeTimerRef = useRef<number | null>(null);
 
   const isDrift = uiMode === 'drift';
 
   useEffect(() => {
+    return () => {
+      if (closeTimerRef.current) {
+        window.clearTimeout(closeTimerRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
     if (!isOpen) return;
+    if (closeTimerRef.current) {
+      window.clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
     setApiKeyInput('');
     setShowKey(false);
+    setStatusLabel('');
+    setSuccessMsg(null);
     setErrorMsg(null);
     window.setTimeout(() => {
       inputRef.current?.focus();
@@ -50,6 +68,7 @@ export const ApiKeyModal: React.FC<ApiKeyModalProps> = ({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
+    setSuccessMsg(null);
 
     const cleanKey = apiKeyInput.trim();
     if (!cleanKey || cleanKey.length < 8) {
@@ -58,10 +77,20 @@ export const ApiKeyModal: React.FC<ApiKeyModalProps> = ({
       return;
     }
 
+    if (cleanKey === (currentApiKey || '').trim()) {
+      setErrorMsg('This is already your active Gemini API key. Paste a different key to replace it.');
+      inputRef.current?.focus();
+      return;
+    }
+
     setIsSaving(true);
     try {
+      setStatusLabel('Verifying new key...');
+      await verifyGeminiApiKey(cleanKey);
+
+      setStatusLabel('Replacing saved key...');
       const cleanEmail = userEmail.trim().toLowerCase();
-      if (cleanEmail) {
+      if (cleanEmail && isDbConfigured) {
         const { error } = await supabase
           .from('profiles')
           .update({ gemini_api_key: cleanKey })
@@ -75,17 +104,30 @@ export const ApiKeyModal: React.FC<ApiKeyModalProps> = ({
             msg.includes('gemini_api_key') ||
             msg.includes('schema cache');
           if (!isIgnorableSchemaOrRls) {
-            console.warn('Profile API key update warning (saved in account vault):', error.message);
+            console.warn('Profile API key update warning (saving in account vault):', error.message);
           }
         }
       }
 
-      onApiKeySaved(cleanKey);
-      onClose();
+      const vaultResult = await onApiKeySaved(cleanKey);
+      if (vaultResult?.error) {
+        const errMessage =
+          vaultResult.error?.message || 'Could not persist the new API key to your account vault.';
+        setErrorMsg(`Replaced locally, but Supabase sync failed: ${errMessage}`);
+        return;
+      }
+
+      setApiKeyInput('');
+      setSuccessMsg(`Key verified and replaced (${maskKeyPreview(cleanKey)}).`);
+      closeTimerRef.current = window.setTimeout(() => {
+        closeTimerRef.current = null;
+        onClose();
+      }, 750);
     } catch (err: any) {
-      setErrorMsg(err?.message || 'Failed to update Gemini API key.');
+      setErrorMsg(err?.message || 'Failed to verify or update Gemini API key.');
     } finally {
       setIsSaving(false);
+      setStatusLabel('');
     }
   };
 
@@ -128,7 +170,7 @@ export const ApiKeyModal: React.FC<ApiKeyModalProps> = ({
                   isDrift ? 'text-[#9c8f84]' : 'text-slate-400'
                 }`}
               >
-                Saved to your account for LLM masking, reveal rules, and camouflage
+                Verified live and saved to your account for LLM masking, reveal rules, and camouflage
               </p>
             </div>
           </div>
@@ -154,7 +196,7 @@ export const ApiKeyModal: React.FC<ApiKeyModalProps> = ({
               : 'bg-[#0b0d13] border-white/10'
           }`}
         >
-          <span className={isDrift ? 'text-[#9c8f84]' : 'text-slate-400'}>Current Key</span>
+          <span className={isDrift ? 'text-[#9c8f84]' : 'text-slate-400'}>Active Key</span>
           <span
             className={`font-mono font-medium ${
               isDrift ? 'text-[#e8dfd6]' : 'text-slate-200'
@@ -188,9 +230,10 @@ export const ApiKeyModal: React.FC<ApiKeyModalProps> = ({
                 onChange={(e) => {
                   setApiKeyInput(e.target.value);
                   if (errorMsg) setErrorMsg(null);
+                  if (successMsg) setSuccessMsg(null);
                 }}
                 disabled={isSaving}
-                placeholder="Paste your Gemini API key (AIza...)"
+                placeholder="Paste your new Gemini API key (AIza...)"
                 autoComplete="off"
                 className={`w-full min-h-[44px] pl-10 pr-11 py-2 rounded-xl border text-sm font-mono focus:outline-none ${
                   isDrift
@@ -219,6 +262,13 @@ export const ApiKeyModal: React.FC<ApiKeyModalProps> = ({
             </div>
           )}
 
+          {successMsg && (
+            <div className="rounded-xl border border-emerald-500/40 bg-emerald-950/60 px-3.5 py-2 text-xs text-emerald-200 flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-400" />
+              <span>{successMsg}</span>
+            </div>
+          )}
+
           <div className="flex items-center justify-end gap-2 pt-1">
             <button
               type="button"
@@ -243,12 +293,12 @@ export const ApiKeyModal: React.FC<ApiKeyModalProps> = ({
               {isSaving ? (
                 <>
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  <span>Saving...</span>
+                  <span>{statusLabel || 'Saving...'}</span>
                 </>
               ) : (
                 <>
                   <Check className="w-3.5 h-3.5" />
-                  <span>Save API Key</span>
+                  <span>Verify &amp; Replace Key</span>
                 </>
               )}
             </button>

@@ -74,6 +74,32 @@ app.get('/api/config-status', (_req: Request, res: Response) => {
   });
 });
 
+app.post('/api/gemini/verify-key', async (req: Request, res: Response) => {
+  try {
+    const { userApiKey } = req.body || {};
+    const client = await getGeminiClient(userApiKey);
+    if (!client) {
+      res.status(400).json({ error: 'Please enter a valid Gemini API key.' });
+      return;
+    }
+
+    const { text, modelUsed } = await generateWithModelFallback(client, 'Reply with OK.', {
+      maxOutputTokens: 8,
+    });
+
+    if (!text) {
+      res.status(500).json({ error: 'Gemini returned an empty response during key verification.' });
+      return;
+    }
+
+    res.json({ ok: true, model: modelUsed });
+  } catch (error: any) {
+    res
+      .status(getClientSafeErrorStatus(error))
+      .json({ error: extractGeminiErrorMessage(error, 'Gemini API key verification failed.') });
+  }
+});
+
 function extractGeminiErrorMessage(err: any, fallback: string): string {
   const raw = typeof err?.message === 'string' ? err.message.trim() : '';
   if (!raw) return fallback;

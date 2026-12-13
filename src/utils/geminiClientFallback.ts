@@ -130,6 +130,26 @@ async function callGeminiRestWithUserKey(
   throw lastError || new Error('Gemini API request failed.');
 }
 
+export async function verifyGeminiApiKey(userApiKey: string): Promise<void> {
+  const cleanKey = userApiKey.trim();
+  if (!cleanKey || cleanKey.length < 8) {
+    throw new Error('Please enter a valid Gemini API key.');
+  }
+
+  const apiResult = await postApiOrFallback<{ ok?: boolean }>(
+    '/api/gemini/verify-key',
+    { userApiKey: cleanKey }
+  );
+
+  if (!apiResult.usedFallback && apiResult.data?.ok) {
+    return;
+  }
+
+  await callGeminiRestWithUserKey(cleanKey, {
+    contents: 'Reply with OK.',
+  });
+}
+
 function normalizeRevealRule(prompt: string, parsed: any): RevealRuleConfig {
   const allowedTriggers = new Set([
     'multi_click',

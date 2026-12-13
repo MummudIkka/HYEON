@@ -162,7 +162,11 @@ export default function App() {
   );
 
   const userPressedBackRef = useRef(false);
-  const lastVaultUpdatedAtMsRef = useRef<number>(0);
+  const lastVaultUpdatedAtMsRef = useRef<number>((() => {
+    const raw = localStorage.getItem('mchat_vault_updated_at');
+    const parsed = raw ? Number(raw) : 0;
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+  })());
   const brandTapRef = useRef<{ count: number; lastTapMs: number }>({ count: 0, lastTapMs: 0 });
   const brandHoldTimerRef = useRef<number | null>(null);
   const myEmail = currentUser ? currentUser.email.trim().toLowerCase() : '';
@@ -177,6 +181,7 @@ export default function App() {
       const parsedMs = new Date(vault.updatedAt).getTime();
       if (!Number.isNaN(parsedMs) && parsedMs > lastVaultUpdatedAtMsRef.current) {
         lastVaultUpdatedAtMsRef.current = parsedMs;
+        localStorage.setItem('mchat_vault_updated_at', String(parsedMs));
       }
     }
 
@@ -241,11 +246,12 @@ export default function App() {
   }, []);
 
   const syncVaultToDb = useCallback(
-    (overrides: Partial<MchatAccountVault>) => {
-      if (!myEmail || !isDbConfigured) return;
+    async (overrides: Partial<MchatAccountVault>): Promise<{ error: any }> => {
+      if (!myEmail || !isDbConfigured) return { error: null };
       const nowMs = Math.max(Date.now(), lastVaultUpdatedAtMsRef.current + 1);
       const updatedAt = new Date(nowMs).toISOString();
       lastVaultUpdatedAtMsRef.current = nowMs;
+      localStorage.setItem('mchat_vault_updated_at', String(nowMs));
       const nextVault: MchatAccountVault = {
         geminiApiKey: overrides.geminiApiKey ?? currentUser?.gemini_api_key ?? '',
         uiMode: overrides.uiMode ?? uiMode,
@@ -257,9 +263,16 @@ export default function App() {
         chatMaskingConfigs: overrides.chatMaskingConfigs ?? chatMaskingConfigs,
         updatedAt,
       };
-      persistAccountVault(myEmail, nextVault).catch((err) => {
+      try {
+        const res = await persistAccountVault(myEmail, nextVault);
+        if (res.error) {
+          console.warn('Account vault sync warning:', res.error);
+        }
+        return res;
+      } catch (err) {
         console.warn('Account vault sync warning:', err);
-      });
+        return { error: err };
+      }
     },
     [
       myEmail,
@@ -711,6 +724,8 @@ export default function App() {
     options?: { lockImmediately?: boolean }
   ) => {
     userPressedBackRef.current = false;
+    lastVaultUpdatedAtMsRef.current = 0;
+    localStorage.removeItem('mchat_vault_updated_at');
     setCurrentUser(user);
     if (vault) {
       applyVault(vault, Boolean(options?.lockImmediately));
@@ -735,6 +750,7 @@ export default function App() {
     userPressedBackRef.current = false;
     lastVaultUpdatedAtMsRef.current = 0;
     localStorage.removeItem('mchat_user');
+    localStorage.removeItem('mchat_vault_updated_at');
     localStorage.removeItem('mchat_reveal_rule');
     localStorage.removeItem('mchat_controls_hide_rule');
     localStorage.removeItem('mchat_camouflage_active');
@@ -894,16 +910,18 @@ export default function App() {
   );
 
   const handleUpdateApiKey = useCallback(
-    (newKey: string) => {
+    async (newKey: string): Promise<{ error: any }> => {
       const cleanKey = newKey.trim();
-      if (!cleanKey) return;
+      if (!cleanKey) {
+        return { error: new Error('API key cannot be empty.') };
+      }
       setCurrentUser((prev) => {
         if (!prev) return prev;
         const nextUser = { ...prev, gemini_api_key: cleanKey };
         localStorage.setItem('mchat_user', JSON.stringify(nextUser));
         return nextUser;
       });
-      syncVaultToDb({ geminiApiKey: cleanKey });
+      return syncVaultToDb({ geminiApiKey: cleanKey });
     },
     [syncVaultToDb]
   );
