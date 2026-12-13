@@ -104,26 +104,33 @@ async function callGeminiRestWithUserKey(
         (typeof json?.error?.message === 'string' && json.error.message.trim()) ||
         `Gemini API failed (HTTP ${res.status}).`;
 
-      // Do not retry on invalid key, auth, or quota errors (unless error is specifically model availability)
-      if (res.status === 400 || res.status === 401 || res.status === 403 || res.status === 429) {
-        const lower = errMsg.toLowerCase();
-        const isModelUnavailable =
-          lower.includes('no longer available') ||
-          lower.includes('not found') ||
-          lower.includes('not supported') ||
-          lower.includes('deprecated');
-        if (
-          !isModelUnavailable &&
-          (res.status !== 400 ||
-            lower.includes('api key') ||
-            lower.includes('permission') ||
-            lower.includes('quota'))
-        ) {
-          throw new Error(errMsg);
-        }
+      // Only fail immediately on invalid API key / authentication errors;
+      // allow 429 quota/rate-limit or grounding errors to fall back across models and non-search pass.
+      const lower = errMsg.toLowerCase();
+      const isAuthOrInvalidKey =
+        res.status === 401 ||
+        res.status === 403 ||
+        lower.includes('api key not valid') ||
+        lower.includes('api_key_invalid') ||
+        lower.includes('permission_denied') ||
+        (res.status === 400 && (lower.includes('api key') || lower.includes('permission')));
+
+      if (isAuthOrInvalidKey) {
+        throw new Error(errMsg);
       }
 
-      lastError = new Error(errMsg);
+      if (
+        res.status === 429 ||
+        lower.includes('exceeded your current quota') ||
+        lower.includes('resource_exhausted') ||
+        lower.includes('rate limit')
+      ) {
+        lastError = new Error(
+          `${errMsg} (Tip: Keys created in the same Google Cloud project share quota—create the key in a new project in Google AI Studio or check your billing/limits.)`
+        );
+      } else {
+        lastError = new Error(errMsg);
+      }
     }
   }
 
@@ -146,7 +153,7 @@ export async function verifyGeminiApiKey(userApiKey: string): Promise<void> {
   }
 
   await callGeminiRestWithUserKey(cleanKey, {
-    contents: 'Reply with OK.',
+    contents: 'Reply with only the word OK.',
   });
 }
 

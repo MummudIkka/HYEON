@@ -83,9 +83,11 @@ app.post('/api/gemini/verify-key', async (req: Request, res: Response) => {
       return;
     }
 
-    const { text, modelUsed } = await generateWithModelFallback(client, 'Reply with OK.', {
-      maxOutputTokens: 8,
-    });
+    const { text, modelUsed } = await generateWithModelFallback(
+      client,
+      'Reply with only the word OK.',
+      {}
+    );
 
     if (!text) {
       res.status(500).json({ error: 'Gemini returned an empty response during key verification.' });
@@ -103,19 +105,28 @@ app.post('/api/gemini/verify-key', async (req: Request, res: Response) => {
 function extractGeminiErrorMessage(err: any, fallback: string): string {
   const raw = typeof err?.message === 'string' ? err.message.trim() : '';
   if (!raw) return fallback;
+  let extracted = raw;
   try {
     const jsonMatch = raw.match(/\{[\s\S]*\}/);
     if (jsonMatch) {
       const parsed = JSON.parse(jsonMatch[0]);
       const nestedMsg = parsed?.error?.message || parsed?.message;
       if (typeof nestedMsg === 'string' && nestedMsg.trim()) {
-        return nestedMsg.trim();
+        extracted = nestedMsg.trim();
       }
     }
   } catch {
     // Ignore nested JSON parse error
   }
-  return raw;
+  const lower = extracted.toLowerCase();
+  if (
+    lower.includes('exceeded your current quota') ||
+    lower.includes('resource_exhausted') ||
+    lower.includes('rate limit')
+  ) {
+    return `${extracted} (Tip: Keys created in the same Google Cloud project share quota—create the key in a new project in Google AI Studio or check your billing/limits.)`;
+  }
+  return extracted;
 }
 
 function getClientSafeErrorStatus(err: any): number {
@@ -195,11 +206,10 @@ async function generateWithModelFallback(
         const msg = String(err?.message || '').toLowerCase();
         const status = Number(err?.status || err?.code || 0);
 
-        // Immediately fail on invalid API key / permission / quota errors
+        // Immediately fail ONLY on invalid API key / authentication errors
         if (
           status === 401 ||
           status === 403 ||
-          status === 429 ||
           msg.includes('api key not valid') ||
           msg.includes('api_key_invalid') ||
           msg.includes('permission_denied')
@@ -207,9 +217,19 @@ async function generateWithModelFallback(
           throw err;
         }
 
-        const isModelOrParamFallback =
+        const isRecoverableFallback =
           status === 404 ||
           status === 400 ||
+          status === 429 ||
+          status === 500 ||
+          status === 502 ||
+          status === 503 ||
+          status === 504 ||
+          msg.includes('quota') ||
+          msg.includes('rate limit') ||
+          msg.includes('resource_exhausted') ||
+          msg.includes('overloaded') ||
+          msg.includes('unavailable') ||
           msg.includes('not found') ||
           msg.includes('not supported') ||
           msg.includes('thinking') ||
@@ -217,7 +237,7 @@ async function generateWithModelFallback(
           msg.includes('tool') ||
           msg.includes('invalid argument');
 
-        if (!isModelOrParamFallback) {
+        if (!isRecoverableFallback) {
           throw err;
         }
       }
