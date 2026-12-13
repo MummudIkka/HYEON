@@ -156,16 +156,131 @@ function stripJsonCodeFence(raw: string): string {
     .trim();
 }
 
+const LOCAL_BRIEF_TTL_MS = 6 * 60 * 60 * 1000;
+const MODEL_PREF_TTL_MS = 5 * 60 * 1000;
+
+const localBriefCache = new Map<string, { brief: string; fetchedAt: number }>();
+const inflightLocalBrief = new Map<string, Promise<string>>();
+const keySkipPrimaryUntil = new Map<string, number>();
+
+function getKeyFingerprint(apiKey?: unknown): string {
+  const clean = typeof apiKey === 'string' ? apiKey.trim() : '';
+  if (clean.length < 8) return '';
+  return `${clean.slice(0, 6)}:${clean.slice(-4)}`;
+}
+
+async function withTimeout<T>(promise: Promise<T>, ms: number, timeoutMessage: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeoutPromise = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => {
+      reject(new Error(timeoutMessage));
+    }, ms);
+  });
+  try {
+    return await Promise.race([promise, timeoutPromise]);
+  } finally {
+    if (timer !== undefined) {
+      clearTimeout(timer);
+    }
+  }
+}
+
+function getCachedLocalBrief(region: string, todayLabel: string): string {
+  const cacheKey = `${region.trim().toLowerCase()}|${todayLabel.trim()}`;
+  const cached = localBriefCache.get(cacheKey);
+  if (cached && Date.now() - cached.fetchedAt < LOCAL_BRIEF_TTL_MS) {
+    return cached.brief;
+  }
+  return '';
+}
+
+async function getOrWarmLocalBrief(params: {
+  client: GoogleGenAI;
+  apiKey?: unknown;
+  region: string;
+  todayLabel: string;
+  tomorrowLabel: string;
+  maxWaitMs: number;
+}): Promise<string> {
+  const { client, apiKey, region, todayLabel, tomorrowLabel, maxWaitMs } = params;
+  const existing = getCachedLocalBrief(region, todayLabel);
+  if (existing) return existing;
+
+  const todayDate = new Date();
+  const yesterdayLabel = new Date(todayDate.getTime() - 86400000).toLocaleDateString('en-US', {
+    weekday: 'long',
+    month: 'short',
+    day: 'numeric',
+  });
+  const cacheKey = `${region.trim().toLowerCase()}|${todayLabel.trim()}`;
+  let pending = inflightLocalBrief.get(cacheKey);
+  if (!pending) {
+    pending = (async () => {
+      try {
+        const prompt = `Search for ONLY verified real facts in "${region}" covering yesterday (${yesterdayLabel}), today (${todayLabel}), and tomorrow (${tomorrowLabel}):
+1. Holidays/Schedule: Are schools, colleges, or offices actually closed or on a real holiday today (${todayLabel}) or tomorrow (${tomorrowLabel})? If it is a regular day/weekend with NO special holiday, explicitly write "No special holiday today or tomorrow".
+2. Weather & Real Current Affairs: Current weather and ONLY genuine verified local news or real major sports match played yesterday/today in ${region}. If there was NO major match yesterday, explicitly write "No major match yesterday" (do NOT invent one).
+3. Real Places: Name 4-5 real, actually existing cafes, bakeries, or hangout spots in ${region}.
+Output 4 crisp plain-text bullet points (under 100 words, no URLs or markdown links).`;
+
+        const { text } = await generateWithModelFallback(
+          client,
+          prompt,
+          { tools: [{ googleSearch: {} }] },
+          { attemptTimeoutMs: 5500, apiKey }
+        );
+        const clean = text
+          .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '$1')
+          .replace(/\s*\[\d+(?:[\s,-]+\d+)*\]/g, '')
+          .trim();
+        if (clean) {
+          localBriefCache.set(cacheKey, { brief: clean, fetchedAt: Date.now() });
+        }
+        return clean;
+      } catch {
+        return '';
+      } finally {
+        inflightLocalBrief.delete(cacheKey);
+      }
+    })();
+    inflightLocalBrief.set(cacheKey, pending);
+  }
+
+  if (maxWaitMs <= 0) {
+    return '';
+  }
+
+  let waitTimer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      pending,
+      new Promise<string>((resolve) => {
+        waitTimer = setTimeout(() => resolve(''), maxWaitMs);
+      }),
+    ]);
+  } finally {
+    if (waitTimer !== undefined) {
+      clearTimeout(waitTimer);
+    }
+  }
+}
+
 async function generateWithModelFallback(
   client: GoogleGenAI,
   contents: string,
-  baseConfig: Record<string, any>
+  baseConfig: Record<string, any>,
+  options?: { attemptTimeoutMs?: number; apiKey?: unknown }
 ): Promise<{ text: string; modelUsed: string }> {
   const { ThinkingLevel: ThinkingLevelEnum } = await loadGenAiModule();
-  const candidates: Array<{ model: string; thinkingLevel?: ThinkingLevel }> = [
+  const baseCandidates: Array<{ model: string; thinkingLevel?: ThinkingLevel }> = [
     { model: 'gemini-4-hydrogen', thinkingLevel: ThinkingLevelEnum.LOW },
     { model: 'gemini-3.5-flash-lite', thinkingLevel: ThinkingLevelEnum.MINIMAL },
   ];
+
+  const keyFp = getKeyFingerprint(options?.apiKey);
+  const skipPrimaryUntil = keyFp ? keySkipPrimaryUntil.get(keyFp) || 0 : 0;
+  const candidates =
+    skipPrimaryUntil > Date.now() ? [baseCandidates[1], baseCandidates[0]] : baseCandidates;
 
   const attemptSequence =
     Array.isArray(baseConfig.tools) && baseConfig.tools.length > 0
@@ -175,6 +290,7 @@ async function generateWithModelFallback(
         ]
       : [{ withTools: false }];
 
+  const timeoutMs = options?.attemptTimeoutMs ?? 9000;
   let lastError: any = null;
 
   for (const pass of attemptSequence) {
@@ -188,14 +304,21 @@ async function generateWithModelFallback(
           config.thinkingConfig = { thinkingLevel: candidate.thinkingLevel };
         }
 
-        const response = await client.models.generateContent({
-          model: candidate.model,
-          contents,
-          config,
-        });
+        const response = await withTimeout(
+          client.models.generateContent({
+            model: candidate.model,
+            contents,
+            config,
+          }),
+          timeoutMs,
+          `Gemini ${candidate.model} timed out after ${timeoutMs}ms`
+        );
 
         const rawText = response.text?.trim() || '';
         if (rawText) {
+          if (keyFp && candidate.model === 'gemini-4-hydrogen') {
+            keySkipPrimaryUntil.delete(keyFp);
+          }
           return {
             text: rawText,
             modelUsed: pass.withTools ? `${candidate.model}+search` : candidate.model,
@@ -217,6 +340,15 @@ async function generateWithModelFallback(
           throw err;
         }
 
+        if (
+          keyFp &&
+          candidate.model === 'gemini-4-hydrogen' &&
+          !pass.withTools &&
+          (status === 429 || msg.includes('quota') || msg.includes('rate limit'))
+        ) {
+          keySkipPrimaryUntil.set(keyFp, Date.now() + MODEL_PREF_TTL_MS);
+        }
+
         const isRecoverableFallback =
           status === 404 ||
           status === 400 ||
@@ -225,6 +357,8 @@ async function generateWithModelFallback(
           status === 502 ||
           status === 503 ||
           status === 504 ||
+          msg.includes('timed out') ||
+          msg.includes('timeout') ||
           msg.includes('quota') ||
           msg.includes('rate limit') ||
           msg.includes('resource_exhausted') ||
@@ -262,6 +396,49 @@ function cleanGroundedCoverText(raw: string): string {
     .trim();
 }
 
+app.post('/api/gemini/local-context', async (req: Request, res: Response) => {
+  try {
+    const { userApiKey, regionHint, localDayOfWeek, tomorrowDayOfWeek } = req.body || {};
+    const client = await getGeminiClient(userApiKey);
+    if (!client) {
+      res.json({ brief: '' });
+      return;
+    }
+    const now = new Date();
+    const region =
+      typeof regionHint === 'string' && regionHint.trim() ? regionHint.trim() : 'local area';
+    const todayLabel =
+      typeof localDayOfWeek === 'string' && localDayOfWeek.trim()
+        ? localDayOfWeek.trim()
+        : now.toLocaleDateString('en-US', {
+            weekday: 'long',
+            month: 'short',
+            day: 'numeric',
+            year: 'numeric',
+          });
+    const tomorrowLabel =
+      typeof tomorrowDayOfWeek === 'string' && tomorrowDayOfWeek.trim()
+        ? tomorrowDayOfWeek.trim()
+        : new Date(now.getTime() + 86400000).toLocaleDateString('en-US', {
+            weekday: 'long',
+            month: 'short',
+            day: 'numeric',
+          });
+
+    const brief = await getOrWarmLocalBrief({
+      client,
+      apiKey: userApiKey,
+      region,
+      todayLabel,
+      tomorrowLabel,
+      maxWaitMs: 6000,
+    });
+    res.json({ brief });
+  } catch {
+    res.json({ brief: '' });
+  }
+});
+
 app.post('/api/gemini/generate-cover', async (req: Request, res: Response) => {
   try {
     const {
@@ -282,6 +459,7 @@ app.post('/api/gemini/generate-cover', async (req: Request, res: Response) => {
       timeZone,
       isGroup,
       groupMemberNames,
+      localBrief: clientLocalBrief,
     } = req.body || {};
 
     if (!secretPayload || typeof secretPayload !== 'string') {
@@ -299,7 +477,12 @@ app.post('/api/gemini/generate-cover', async (req: Request, res: Response) => {
     }
 
     // Build chronological speaker-attributed transcript (up to last 24 turns for full story continuity)
-    const historyTurns: Array<{ role: 'ME' | 'THEM'; speaker: string; text: string }> = [];
+    const historyTurns: Array<{
+      role: 'ME' | 'THEM';
+      speaker: string;
+      text: string;
+      timestamp?: string;
+    }> = [];
     if (Array.isArray(recentHistory) && recentHistory.length > 0) {
       for (const item of recentHistory.slice(-24)) {
         if (item && typeof item.text === 'string' && item.text.trim()) {
@@ -308,10 +491,15 @@ app.post('/api/gemini/generate-cover', async (req: Request, res: Response) => {
             typeof item.senderName === 'string' && item.senderName.trim()
               ? `${role}:${item.senderName.trim()}`
               : role;
+          const timestamp =
+            typeof item.timestamp === 'string' && item.timestamp.trim()
+              ? item.timestamp.trim()
+              : undefined;
           historyTurns.push({
             role,
             speaker,
             text: item.text.trim(),
+            timestamp,
           });
         }
       }
@@ -409,38 +597,74 @@ app.post('/api/gemini/generate-cover', async (req: Request, res: Response) => {
         : '';
 
     const lastTurn = historyTurns[historyTurns.length - 1];
-    const recentTextsList = historyTurns.map((t) => `[${t.speaker}]: ${t.text}`).join('\n');
+    const recentTextsList = historyTurns
+      .map((t) => `${t.timestamp ? `(${t.timestamp}) ` : ''}[${t.speaker}]: ${t.text}`)
+      .join('\n');
+
+    const unansweredMyTurns: typeof historyTurns = [];
+    for (let i = historyTurns.length - 1; i >= 0; i -= 1) {
+      if (historyTurns[i].role === 'ME') {
+        unansweredMyTurns.unshift(historyTurns[i]);
+      } else {
+        break;
+      }
+    }
+    const partnerRepliedAtAll = historyTurns.some((t) => t.role === 'THEM');
+
+    const turnStateDirective =
+      historyTurns.length === 0
+        ? `SPEAKER TURN STATE: EMPTY CONVERSATION.
+- Neither person has texted yet. Open naturally as [ME].
+- HARD RULE: NEVER sound like you are agreeing to or thanking [THEM] for a plan or message that never existed.`
+        : lastTurn.role === 'ME'
+        ? `SPEAKER TURN STATE: ${
+            partnerRepliedAtAll
+              ? `[THEM] HAS NOT REPLIED YET to your last ${unansweredMyTurns.length} message(s)!`
+              : `[THEM] HAS NOT SENT A SINGLE MESSAGE IN THIS CHAT YET (${unansweredMyTurns.length} unanswered message(s) from [ME] on screen)!`
+          }
+- Unanswered messages already on screen from [ME]:
+${unansweredMyTurns.map((t) => `  * ${t.timestamp ? `(${t.timestamp}) ` : ''}"${t.text}"`).join('\n')}
+- MANDATORY DOUBLE-TEXT RULE:
+  * Write a natural follow-up / addendum / second thought from [ME] that builds directly on [ME]'s own message(s) above (e.g., adding a quick detail they forgot, clarifying what they meant, attaching/mentioning notes they brought up, or adding a natural related local thought).
+  * STRICTLY FORBIDDEN: NEVER output agreement or reaction phrases like "yeah", "sounds good", "that's a nice plan", "cool", "ok", "bet", "got it", "makes sense", "fair enough", "thanks", or anything pretending [THEM] just answered or suggested something!`
+        : `SPEAKER TURN STATE: [${lastTurn.speaker}] JUST SENT THE LATEST MESSAGE: "${lastTurn.text}".
+- Directly answer, react to, or advance what [${lastTurn.speaker}] just said before adding anything new.`;
+
+    const yesterdayLabel = new Date(nowDate.getTime() - 86400000).toLocaleDateString('en-US', {
+      weekday: 'long',
+      month: 'short',
+      day: 'numeric',
+    });
 
     const personaStarterPool =
       cleanTone === 'professional'
         ? [
-            `checking whether tomorrow's (${tomorrowLabel}) schedule or regional holiday impacts the team handoff`,
-            `following up on the shared deck and asking if everyone is aligned before ${timeLabel} wrap-up`,
-            `discussing a local coffee/lunch spot near the office in ${cleanRegion} for tomorrow's client sync`,
+            `sharing a quick heads-up on today's (${todayLabel}) schedule or asking about tomorrow's (${tomorrowLabel}) agenda`,
+            `following up on the shared deck ahead of ${timeLabel}`,
+            `asking about a quick coffee/lunch spot in ${cleanRegion} for tomorrow's sync`,
           ]
         : isClassmatePersona
         ? [
-            `asking if tomorrow (${tomorrowLabel}) is off/half-day in ${cleanRegion} or if morning classes are still on, and offering class notes`,
-            `mentioning a real nearby cafe/hangout spot in ${cleanRegion} after class and sharing cleaned-up lecture notes`,
-            `sending a quick summary from today's lecture and checking what chapter is on the next quiz`,
-            `checking if they saw the lab sheet PDF in the shared folder`,
+            `sharing or offering notes from class and asking about tomorrow's (${tomorrowLabel}) schedule in ${cleanRegion}`,
+            `mentioning a real nearby cafe/study spot in ${cleanRegion} and checking on class notes`,
+            `checking which chapter or worksheet is due next and offering a quick photo of notes`,
           ]
         : isTeacherPersona
         ? [
-            `following up on yesterday's assignment rubric and whether tomorrow's (${tomorrowLabel}) regional schedule changes class timing`,
-            `sharing a quick note about syllabus reading pages and extra review questions`,
-            `asking whether they received the updated practice worksheet`,
+            `sharing a quick update on the assignment rubric or tomorrow's (${tomorrowLabel}) class timing`,
+            `sending syllabus reading page numbers and extra review pointers`,
+            `checking whether the updated worksheet went through`,
           ]
         : isRelativePersona
         ? [
-            `checking in on everyone at home and asking about tomorrow's (${tomorrowLabel}) weekend/holiday dinner plans in ${cleanRegion}`,
-            `mentioning local weather/traffic in ${cleanRegion} and asking whether anything needs picking up on the way`,
-            `following up about a family photo, recipe, or cousin's update from earlier this week`,
+            `checking in on everyone at home and asking about weekend/dinner plans in ${cleanRegion}`,
+            `mentioning local weather/traffic in ${cleanRegion} and asking if anything needs picking up`,
+            `following up about a family photo or quick errand`,
           ]
         : [
-            `asking if they tried a specific popular cafe or food spot in ${cleanRegion} recently`,
-            `reacting to today's local weather or weekend/holiday timing (${tomorrowLabel}) in ${cleanRegion}`,
-            `coffee/dinner plans or running a quick local errand`,
+            `asking if they tried a real local spot in ${cleanRegion} or mentioning today's (${todayLabel}) plans`,
+            `reacting casually to the actual weather/timing around ${timeLabel} in ${cleanRegion}`,
+            `coffee/food plans or a quick everyday errand`,
           ];
 
     const topicHint =
@@ -471,15 +695,42 @@ app.post('/api/gemini/generate-cover', async (req: Request, res: Response) => {
 - [ME] is texting inside an active multi-person group thread. Address the group naturally ("guys", "y'all", "anyone", "who has...") or reply directly to the latest message while keeping everyone included.`
       : `CHAT FORMAT: 1-ON-1 CHAT (${cleanSenderName} as [ME], messaging ${cleanPartnerName} as [THEM]).`;
 
+    const providedBrief =
+      typeof clientLocalBrief === 'string' && clientLocalBrief.trim()
+        ? clientLocalBrief.trim()
+        : '';
+    if (providedBrief) {
+      localBriefCache.set(`${cleanRegion.toLowerCase()}|${todayLabel}`, {
+        brief: providedBrief,
+        fetchedAt: Date.now(),
+      });
+    }
+    const resolvedBrief =
+      providedBrief ||
+      (await getOrWarmLocalBrief({
+        client,
+        apiKey: userApiKey,
+        region: cleanRegion,
+        todayLabel,
+        tomorrowLabel,
+        maxWaitMs: 2800,
+      }));
+
     const realWorldContextBlock = `LIVE REAL-WORLD TIME & PLACE CONTEXT:
-- Current Date: ${todayLabel}
+- Yesterday: ${yesterdayLabel}
+- Today: ${todayLabel}
 - Current Local Time: ${timeLabel} (${cleanTz})
 - Tomorrow: ${tomorrowLabel}
 - Region / City: ${cleanRegion}
-- GROUNDING INSTRUCTION: You have Google Search enabled. When natural to the conversation (and WITHOUT forcing random trivia), use real live awareness of ${cleanRegion} for ${todayLabel} / ${tomorrowLabel}:
-  * Check if schools, colleges, or offices have a holiday, weekend break, festival, or schedule shift today or tomorrow (${tomorrowLabel}) in ${cleanRegion}.
-  * Know real local weather, current everyday local news/events/sports/exams, or actual real cafes, bakeries, study spots, or food chains in ${cleanRegion} (e.g., "did u try that cafe in [neighborhood/spot]?" or "wait is tomorrow off for [real local holiday] or do we still have morning class?").
-  * CRITICAL: Only bring up a holiday, weather, cafe, or news item if it fits smoothly into the ongoing story or opens an unstarted thread naturally. Never sound like an encyclopedia or news anchor.`;
+${
+  resolvedBrief
+    ? `- VERIFIED LIVE LOCAL BRIEF (${cleanRegion}):\n${resolvedBrief}`
+    : `- VERIFIED LIVE LOCAL BRIEF: Unavailable right now — stick strictly to known calendar/time reality (${todayLabel}, ${timeLabel}, ${cleanRegion}) and the on-screen chat history.`
+}
+- ZERO-FABRICATION REALITY RULE (CRITICAL):
+  * NEVER invent or hallucinate unverified real-world claims!
+  * NEVER ask "did u see the match yesterday?", "crazy game last night", "enjoy the holiday tomorrow", or mention any specific festival, sports match, breaking news, or exam cancellation UNLESS it is EXPLICITLY confirmed in the VERIFIED LIVE LOCAL BRIEF above or already appeared in the chat transcript!
+  * NEVER invent fake restaurant/cafe names—only name a specific spot if it appears in the VERIFIED LIVE LOCAL BRIEF or earlier in the chat transcript (otherwise keep it natural like "that coffee place near us").`;
 
     const personaDirective = cleanPersona
       ? `USER-DEFINED RELATIONSHIP & MASKING PERSONA:
@@ -503,41 +754,46 @@ ${toneDirective}
 ${ageVoiceDirective}
 ${genZDirective}`;
 
-    const systemPrompt = `You write hyper-realistic, forensically indistinguishable everyday text messages in an ongoing real conversation. Even an FBI linguist inspecting the transcript from top to bottom must find zero AI telltales, zero robotic transitions, and 100% authentic human continuity.
+    const systemPrompt = `You write hyper-realistic, forensically indistinguishable everyday text messages in an ongoing real conversation. Even an FBI linguist inspecting the transcript from top to bottom must find zero AI telltales, zero logical contradictions, and 100% authentic human continuity.
 Your job is to output the NEXT single text message sent by [ME].
 
 ${personaDirective}
 
 ${realWorldContextBlock}
 
+${turnStateDirective}
+
 STRICT RULES:
-1. CONTINUOUS STORY & DEEP CONTEXT MEMORY:
-   - Read the ENTIRE previous masked conversation transcript carefully from top to bottom BEFORE writing.
-   - Track every active detail: questions asked, cafes/places mentioned, notes promised, tomorrow's holiday/schedule plans, errands, and mood.
-   - Your message MUST logically advance that exact ongoing thread—never reset to unrelated small talk.
-   - If another speaker asked a question or reacted last, [ME] MUST directly answer, react, or build on that exact point.
-   - If [ME] spoke last (consecutive messages), write a natural follow-up addendum from [ME] (never answer yourself).
-   - Only if the transcript is completely empty, open naturally around: ${topicHint}.
-2. ANTI-DETECTION HUMAN AUTHENTICITY:
-   - Use concrete real-world specificity (real local spot names in ${cleanRegion}, actual day/time awareness around ${timeLabel} / ${tomorrowLabel}, specific page numbers or filenames).
-   - NEVER repeat greetings, sentence structures, or phrases from earlier in the transcript.
-   - NEVER use AI clichés ("just checking in", "hope you're doing well", "sounds great!", "let me know if you need anything", "I totally understand").
-   - NEVER output citations like [1], [2], URLs, or markdown links.
+1. SCREEN CHECK & SPEAKER CONTINUITY (HIGHEST PRIORITY):
+   - Carefully inspect ALL previous messages on screen from top to bottom BEFORE writing.
+   - Obey the SPEAKER TURN STATE above 100%: if [THEM] has not replied since [ME]'s last message(s), NEVER sound like you are agreeing ("yeah sounds good", "nice plan", "ok cool") to a reply that does not exist on screen!
+   - Never repeat greetings, phrasing, or topics already covered on screen unless logically advancing them.
+   - If the chat is empty, start naturally around: ${topicHint}.
+2. ANTI-DETECTION & ZERO-FABRICATION AUTHENTICITY:
+   - Never make easily disprovable claims (fake matches yesterday, fake holidays tomorrow, fake breaking news).
+   - Never use AI clichés ("just checking in", "hope you're doing well", "sounds great!", "let me know if you need anything", "I totally understand").
+   - Never output citations like [1], [2], URLs, or markdown links.
 3. TOTAL SECRECY:
    - Match ONLY the hidden note's conversational weight (${lengthBucket}, ${isUrgent ? 'slightly time-sensitive tone' : 'relaxed everyday tone'}).
    - COMPLETELY IGNORE every actual word, name, number, or meaning inside the hidden note. Zero leakage.
 4. FORMAT:
-   - Output ONLY the single plain text message string (no "[ME]:", no speaker prefix, no quotes, no options).`;
+   - Output ONLY the single plain text message string (no "[ME]:", no timestamps, no speaker prefix, no quotes, no options).`;
 
     const promptContent =
       historyTurns.length > 0
-        ? `PREVIOUSLY MASKED CONVERSATION TRANSCRIPT (READ CAREFULLY TO CONTINUE THE EXACT STORY):\n${recentTextsList}\n\nLatest speaker: [${lastTurn.speaker}].\nHidden note conversational profile: ${lengthBucket}, tone=${isUrgent ? 'time-sensitive' : cleanTone}.\nHidden note (IGNORE literal meaning completely, match ONLY tone/length): "${secretPayload}"\n\nWrite ONLY the next continuous, hyper-realistic text message from [ME]:`
-        : `No prior messages in this chat yet.\nHidden note conversational profile: ${lengthBucket}, tone=${isUrgent ? 'time-sensitive' : cleanTone}.\nHidden note (IGNORE literal meaning completely, match ONLY tone/length): "${secretPayload}"\n\nWrite ONLY one natural, hyper-realistic opening text message from [ME] fitting the persona and ${cleanRegion} context (${topicHint}):`;
+        ? `ON-SCREEN CONVERSATION TRANSCRIPT (READ EVERY LINE & SPEAKER CAREFULLY):\n${recentTextsList}\n\nLatest speaker on screen: [${lastTurn.speaker}]${
+            lastTurn.role === 'ME'
+              ? ` ([THEM] HAS NOT REPLIED YET — double-text ONLY from [ME], NO fake agreement!)`
+              : ''
+          }.\nHidden note conversational profile: ${lengthBucket}, tone=${isUrgent ? 'time-sensitive' : cleanTone}.\nHidden note (IGNORE literal meaning completely, match ONLY tone/length): "${secretPayload}"\n\nWrite ONLY the next continuous, hyper-realistic text message from [ME]:`
+        : `No messages on screen yet.\nHidden note conversational profile: ${lengthBucket}, tone=${isUrgent ? 'time-sensitive' : cleanTone}.\nHidden note (IGNORE literal meaning completely, match ONLY tone/length): "${secretPayload}"\n\nWrite ONLY one natural, hyper-realistic opening text message from [ME] fitting the persona and ${cleanRegion} context (${topicHint}):`;
 
-    const { text, modelUsed } = await generateWithModelFallback(client, promptContent, {
-      systemInstruction: systemPrompt,
-      tools: [{ googleSearch: {} }],
-    });
+    const { text, modelUsed } = await generateWithModelFallback(
+      client,
+      promptContent,
+      { systemInstruction: systemPrompt },
+      { attemptTimeoutMs: 7500, apiKey: userApiKey }
+    );
 
     const coverText = cleanGroundedCoverText(text);
 
@@ -591,9 +847,12 @@ CRITICAL SANDBOX & EXECUTION RULES:
    - The moment the secret trigger succeeds, execute:
      window.parent.postMessage('UNLOCK_MCHAT', '*');`;
 
-    const { text, modelUsed } = await generateWithModelFallback(client, prompt.trim(), {
-      systemInstruction,
-    });
+    const { text, modelUsed } = await generateWithModelFallback(
+      client,
+      prompt.trim(),
+      { systemInstruction },
+      { attemptTimeoutMs: 25000, apiKey: userApiKey }
+    );
 
     let html = text
       .replace(/^```(?:html)?\s*/i, '')

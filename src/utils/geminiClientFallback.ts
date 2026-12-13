@@ -7,6 +7,7 @@ export interface CoverHistoryTurn {
   role: 'me' | 'them';
   text: string;
   senderName?: string;
+  timestamp?: string;
 }
 
 function stripJsonCodeFence(raw: string): string {
@@ -17,6 +18,164 @@ function stripJsonCodeFence(raw: string): string {
     .trim();
 }
 
+const CLIENT_LOCAL_BRIEF_STORAGE_KEY = 'hyeon_local_brief_v1';
+const CLIENT_LOCAL_BRIEF_TTL_MS = 6 * 60 * 60 * 1000;
+const CLIENT_MODEL_PREF_TTL_MS = 5 * 60 * 1000;
+
+const clientInflightBriefMap = new Map<string, Promise<string>>();
+const clientKeySkipPrimaryUntil = new Map<string, number>();
+
+function getClientKeyFp(key: string): string {
+  const clean = key.trim();
+  if (clean.length < 8) return '';
+  return `${clean.slice(0, 6)}:${clean.slice(-4)}`;
+}
+
+function readLocalBriefStorage(): Record<string, { brief: string; fetchedAt: number }> {
+  try {
+    const raw = localStorage.getItem(CLIENT_LOCAL_BRIEF_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+export function getCachedClientLocalBrief(region: string, todayLabel: string): string {
+  const cacheKey = `${region.trim().toLowerCase()}|${todayLabel.trim()}`;
+  const store = readLocalBriefStorage();
+  const entry = store[cacheKey];
+  if (entry && typeof entry.brief === 'string' && Date.now() - Number(entry.fetchedAt || 0) < CLIENT_LOCAL_BRIEF_TTL_MS) {
+    return entry.brief;
+  }
+  return '';
+}
+
+function saveCachedClientLocalBrief(region: string, todayLabel: string, brief: string): void {
+  const clean = brief.trim();
+  if (!clean) return;
+  try {
+    const cacheKey = `${region.trim().toLowerCase()}|${todayLabel.trim()}`;
+    const store = readLocalBriefStorage();
+    const now = Date.now();
+    // Prune expired entries
+    for (const [k, v] of Object.entries(store)) {
+      if (!v || now - Number(v.fetchedAt || 0) >= CLIENT_LOCAL_BRIEF_TTL_MS) {
+        delete store[k];
+      }
+    }
+    store[cacheKey] = { brief: clean, fetchedAt: now };
+    localStorage.setItem(CLIENT_LOCAL_BRIEF_STORAGE_KEY, JSON.stringify(store));
+  } catch {
+    // Ignore storage quota issues
+  }
+}
+
+export async function warmLocalBrief(params: {
+  userApiKey?: string;
+  regionHint?: string;
+  localDayOfWeek?: string;
+  tomorrowDayOfWeek?: string;
+  maxWaitMs?: number;
+}): Promise<string> {
+  const cleanKey = (params.userApiKey || '').trim();
+  if (!cleanKey || cleanKey.length < 8) return '';
+
+  const now = new Date();
+  const region = params.regionHint?.trim() || 'local area';
+  const todayLabel =
+    params.localDayOfWeek?.trim() ||
+    now.toLocaleDateString('en-US', {
+      weekday: 'long',
+      month: 'short',
+      day: 'numeric',
+      year: 'numeric',
+    });
+  const tomorrowLabel =
+    params.tomorrowDayOfWeek?.trim() ||
+    new Date(now.getTime() + 86400000).toLocaleDateString('en-US', {
+      weekday: 'long',
+      month: 'short',
+      day: 'numeric',
+    });
+
+  const cached = getCachedClientLocalBrief(region, todayLabel);
+  if (cached) return cached;
+
+  const cacheKey = `${region.toLowerCase()}|${todayLabel}`;
+  let pending = clientInflightBriefMap.get(cacheKey);
+  if (!pending) {
+    pending = (async () => {
+      try {
+        const apiResult = await postApiOrFallback<{ brief?: string }>(
+          '/api/gemini/local-context',
+          {
+            userApiKey: cleanKey,
+            regionHint: region,
+            localDayOfWeek: todayLabel,
+            tomorrowDayOfWeek: tomorrowLabel,
+          }
+        );
+
+        let briefText = '';
+        if (!apiResult.usedFallback) {
+          briefText = typeof apiResult.data?.brief === 'string' ? apiResult.data.brief.trim() : '';
+        } else {
+          const yesterdayLabel = new Date(now.getTime() - 86400000).toLocaleDateString('en-US', {
+            weekday: 'long',
+            month: 'short',
+            day: 'numeric',
+          });
+          const prompt = `Search for ONLY verified real facts in "${region}" covering yesterday (${yesterdayLabel}), today (${todayLabel}), and tomorrow (${tomorrowLabel}):
+1. Holidays/Schedule: Are schools, colleges, or offices actually closed or on a real holiday today (${todayLabel}) or tomorrow (${tomorrowLabel})? If it is a regular day/weekend with NO special holiday, explicitly write "No special holiday today or tomorrow".
+2. Weather & Real Current Affairs: Current weather and ONLY genuine verified local news or real major sports match played yesterday/today in ${region}. If there was NO major match yesterday, explicitly write "No major match yesterday" (do NOT invent one).
+3. Real Places: Name 4-5 real, actually existing cafes, bakeries, or hangout spots in ${region}.
+Output 4 crisp plain-text bullet points (under 100 words, no URLs or markdown links).`;
+          const raw = await callGeminiRestWithUserKey(cleanKey, {
+            contents: prompt,
+            useGoogleSearch: true,
+            attemptTimeoutMs: 5500,
+          });
+          briefText = raw
+            .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '$1')
+            .replace(/\s*\[\d+(?:[\s,-]+\d+)*\]/g, '')
+            .trim();
+        }
+
+        if (briefText) {
+          saveCachedClientLocalBrief(region, todayLabel, briefText);
+        }
+        return briefText;
+      } catch {
+        return '';
+      } finally {
+        clientInflightBriefMap.delete(cacheKey);
+      }
+    })();
+    clientInflightBriefMap.set(cacheKey, pending);
+  }
+
+  const maxWaitMs = params.maxWaitMs ?? 0;
+  if (maxWaitMs <= 0) {
+    return '';
+  }
+
+  let timer: number | undefined;
+  try {
+    return await Promise.race([
+      pending,
+      new Promise<string>((resolve) => {
+        timer = window.setTimeout(() => resolve(''), maxWaitMs);
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) {
+      window.clearTimeout(timer);
+    }
+  }
+}
+
 async function callGeminiRestWithUserKey(
   userApiKey: string,
   payload: {
@@ -25,6 +184,7 @@ async function callGeminiRestWithUserKey(
     responseMimeType?: string;
     responseSchema?: Record<string, any>;
     useGoogleSearch?: boolean;
+    attemptTimeoutMs?: number;
     signal?: AbortSignal;
   }
 ): Promise<string> {
@@ -35,8 +195,14 @@ async function callGeminiRestWithUserKey(
     );
   }
 
-  const models = ['gemini-4-hydrogen', 'gemini-3.5-flash-lite'];
+  const keyFp = getClientKeyFp(cleanKey);
+  const skipPrimaryUntil = keyFp ? clientKeySkipPrimaryUntil.get(keyFp) || 0 : 0;
+  const models =
+    skipPrimaryUntil > Date.now()
+      ? ['gemini-3.5-flash-lite', 'gemini-4-hydrogen']
+      : ['gemini-4-hydrogen', 'gemini-3.5-flash-lite'];
   const toolAttempts = payload.useGoogleSearch ? [true, false] : [false];
+  const attemptTimeoutMs = payload.attemptTimeoutMs ?? 8500;
   let lastError: Error | null = null;
 
   for (const useSearch of toolAttempts) {
@@ -67,18 +233,49 @@ async function callGeminiRestWithUserKey(
         };
       }
 
-      const res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
-        {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'x-goog-api-key': cleanKey,
-          },
-          signal: payload.signal,
-          body: JSON.stringify(body),
+      const attemptController = new AbortController();
+      const onParentAbort = () => attemptController.abort();
+      if (payload.signal) {
+        if (payload.signal.aborted) {
+          throw new DOMException('Aborted', 'AbortError');
         }
-      );
+        payload.signal.addEventListener('abort', onParentAbort, { once: true });
+      }
+      const attemptTimer = window.setTimeout(() => attemptController.abort(), attemptTimeoutMs);
+
+      let res: Response;
+      try {
+        res = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
+          {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'x-goog-api-key': cleanKey,
+            },
+            signal: attemptController.signal,
+            body: JSON.stringify(body),
+          }
+        );
+      } catch (fetchErr: any) {
+        window.clearTimeout(attemptTimer);
+        if (payload.signal) {
+          payload.signal.removeEventListener('abort', onParentAbort);
+        }
+        if (payload.signal?.aborted) {
+          throw fetchErr;
+        }
+        if (fetchErr?.name === 'AbortError') {
+          lastError = new Error(`Gemini ${model} timed out after ${attemptTimeoutMs}ms`);
+          continue;
+        }
+        throw fetchErr;
+      }
+
+      window.clearTimeout(attemptTimer);
+      if (payload.signal) {
+        payload.signal.removeEventListener('abort', onParentAbort);
+      }
 
       const raw = await res.text();
       let json: any = null;
@@ -94,6 +291,9 @@ async function callGeminiRestWithUserKey(
           ? parts.map((p: any) => (typeof p?.text === 'string' ? p.text : '')).join('')
           : '';
         if (text.trim()) {
+          if (keyFp && model === 'gemini-4-hydrogen') {
+            clientKeySkipPrimaryUntil.delete(keyFp);
+          }
           return text.trim();
         }
         lastError = new Error('Gemini returned an empty response.');
@@ -117,6 +317,15 @@ async function callGeminiRestWithUserKey(
 
       if (isAuthOrInvalidKey) {
         throw new Error(errMsg);
+      }
+
+      if (
+        keyFp &&
+        model === 'gemini-4-hydrogen' &&
+        !useSearch &&
+        (res.status === 429 || lower.includes('quota') || lower.includes('rate limit'))
+      ) {
+        clientKeySkipPrimaryUntil.set(keyFp, Date.now() + CLIENT_MODEL_PREF_TTL_MS);
       }
 
       if (
@@ -442,6 +651,7 @@ CRITICAL RULES:
   let html = await callGeminiRestWithUserKey(cleanKey, {
     systemInstruction,
     contents: cleanPrompt,
+    attemptTimeoutMs: 25000,
   });
 
   html = html
@@ -521,6 +731,34 @@ export async function requestCoverMessage(params: {
   const cleanKey = userApiKey?.trim() || '';
   const cleanPersona = maskingPersona?.trim() || '';
 
+  const cleanRegionForBrief = regionHint?.trim() || 'local area';
+  const todayForBrief =
+    localDayOfWeek?.trim() ||
+    new Date().toLocaleDateString('en-US', {
+      weekday: 'long',
+      month: 'short',
+      day: 'numeric',
+      year: 'numeric',
+    });
+  const tomorrowForBrief =
+    tomorrowDayOfWeek?.trim() ||
+    new Date(Date.now() + 86400000).toLocaleDateString('en-US', {
+      weekday: 'long',
+      month: 'short',
+      day: 'numeric',
+    });
+
+  let localBrief = getCachedClientLocalBrief(cleanRegionForBrief, todayForBrief);
+  if (!localBrief && cleanKey) {
+    localBrief = await warmLocalBrief({
+      userApiKey: cleanKey,
+      regionHint: cleanRegionForBrief,
+      localDayOfWeek: todayForBrief,
+      tomorrowDayOfWeek: tomorrowForBrief,
+      maxWaitMs: 2800,
+    });
+  }
+
   const apiResult = await postApiOrFallback<{ coverText?: string }>(
     '/api/gemini/generate-cover',
     {
@@ -541,6 +779,7 @@ export async function requestCoverMessage(params: {
       timeZone,
       isGroup,
       groupMemberNames,
+      localBrief: localBrief || undefined,
     },
     signal
   );
@@ -556,10 +795,19 @@ export async function requestCoverMessage(params: {
     .map((t) => {
       const baseRole = t.role === 'me' ? 'ME' : 'THEM';
       const label = t.senderName?.trim() ? `${baseRole}:${t.senderName.trim()}` : baseRole;
-      return `[${label}]: ${t.text}`;
+      return `${t.timestamp ? `(${t.timestamp}) ` : ''}[${label}]: ${t.text}`;
     })
     .join('\n');
   const lastTurn = historyTurns[historyTurns.length - 1];
+  const unansweredMyTurns: typeof historyTurns = [];
+  for (let i = historyTurns.length - 1; i >= 0; i -= 1) {
+    if (historyTurns[i].role === 'me') {
+      unansweredMyTurns.unshift(historyTurns[i]);
+    } else {
+      break;
+    }
+  }
+  const partnerRepliedAtAll = historyTurns.some((t) => t.role === 'them');
   const isUrgent = /\b(urgent|asap|now|emergency|hurry|quick|immediately|help|wait)\b/.test(
     secretPayload.toLowerCase()
   );
@@ -645,16 +893,42 @@ export async function requestCoverMessage(params: {
     ? `AGE PROFILE: "${cleanAge}". Match this exact age group’s voice and vocabulary.`
     : '';
 
-  const liveContextNote = `LIVE TIME & PLACE: Today is ${todayLabel}, local time ${timeLabel} (${cleanTz}), tomorrow is ${tomorrowLabel}, region is ${cleanRegion}. Use Google Search grounding to factor in real local conditions for ${cleanRegion} (e.g., whether school/college/offices have a holiday tomorrow or this week, real local weather/news, or real cafes/spots like "did u try that xyz cafe") ONLY when it flows naturally into the conversation.`;
+  const yesterdayLabel = new Date(Date.now() - 86400000).toLocaleDateString('en-US', {
+    weekday: 'long',
+    month: 'short',
+    day: 'numeric',
+  });
+
+  const turnStateDirective =
+    historyTurns.length === 0
+      ? `SPEAKER TURN STATE: EMPTY CHAT. Open naturally as [ME]. NEVER reply as if [THEM] already texted or suggested a plan.`
+      : lastTurn.role === 'me'
+      ? `SPEAKER TURN STATE: ${
+          partnerRepliedAtAll
+            ? `[THEM] HAS NOT REPLIED YET to your last ${unansweredMyTurns.length} message(s)!`
+            : `[THEM] HAS NOT SENT ANY MESSAGE IN THIS CHAT YET (${unansweredMyTurns.length} unanswered message(s) from [ME] on screen)!`
+        }
+Unanswered [ME] message(s) on screen: ${unansweredMyTurns.map((t) => `"${t.text}"`).join(' | ')}.
+HARD DOUBLE-TEXT RULE: Continue ONLY [ME]'s own unanswered message(s) (add a detail, correction, note mention, or related thought). NEVER say "yeah", "sounds good", "nice plan", "ok", "cool", "bet", "got it", "thanks", or pretend [THEM] answered!`
+      : `SPEAKER TURN STATE: [THEM] just said: "${lastTurn.text}". Respond directly to what they just said.`;
+
+  const liveContextNote = `LIVE TIME & PLACE: Yesterday ${yesterdayLabel}, Today ${todayLabel}, local time ${timeLabel} (${cleanTz}), Tomorrow ${tomorrowLabel}, Region ${cleanRegion}.
+${
+  localBrief
+    ? `VERIFIED LIVE LOCAL BRIEF (${cleanRegion}):\n${localBrief}`
+    : `VERIFIED LIVE LOCAL BRIEF: Unavailable — stick strictly to known calendar/time (${todayLabel}, ${timeLabel}, ${cleanRegion}) and on-screen messages.`
+}
+ZERO-FABRICATION RULE: NEVER invent fake events ("did u see the match yesterday", "enjoy the holiday tomorrow") or fake cafe names unless explicitly confirmed in VERIFIED LIVE LOCAL BRIEF or already in the transcript.`;
 
   const systemInstruction = `You write hyper-realistic, forensically authentic continuous text messages in an ongoing chat so nobody could ever tell they are generated.
 ${personaNote}
 ${toneNote}
 ${genZNote}
 ${liveContextNote}
+${turnStateDirective}
 RULES:
-1. Read ALL previous masked messages in the transcript carefully to track the ongoing story, questions, promises, cafes, or holidays, and continue that exact story naturally without resetting or repeating phrases.
-2. Output ONLY the single next plain-text message from [ME] (no citations like [1], no links, no speaker tags, no quotes).
+1. Inspect ALL previous messages on screen from top to bottom carefully and obey SPEAKER TURN STATE 100%.
+2. Output ONLY the single next plain-text message from [ME] (no citations like [1], no links, no timestamps, no speaker tags, no quotes).
 3. COMPLETELY IGNORE the actual words/meaning of the hidden note—match ONLY length (${lengthBucket}) and urgency (${isUrgent ? 'time-sensitive' : cleanTone}).`;
 
   const lastLabel = lastTurn
@@ -667,13 +941,17 @@ RULES:
 
   const promptContent =
     historyTurns.length > 0
-      ? `PREVIOUSLY MASKED CONVERSATION TRANSCRIPT:\n${recentTextsList}\n\nLatest speaker: [${lastLabel}].\nProfile: ${lengthBucket}, tone=${isUrgent ? 'time-sensitive' : cleanTone}.\nHidden note (IGNORE literal meaning): "${secretPayload}"\n\nWrite ONLY the next continuous, hyper-realistic text from [ME]:`
-      : `No prior messages yet.\nProfile: ${lengthBucket}, tone=${isUrgent ? 'time-sensitive' : cleanTone}, region=${cleanRegion}.\nHidden note (IGNORE literal meaning): "${secretPayload}"\n\nWrite ONLY one natural, hyper-realistic opening text message from [ME] fitting the persona and ${cleanRegion} context:`;
+      ? `ON-SCREEN CONVERSATION TRANSCRIPT:\n${recentTextsList}\n\nLatest speaker on screen: [${lastLabel}]${
+          lastTurn.role === 'me'
+            ? ' ([THEM] HAS NOT REPLIED YET — double-text ONLY from [ME], NO fake agreement!)'
+            : ''
+        }.\nProfile: ${lengthBucket}, tone=${isUrgent ? 'time-sensitive' : cleanTone}.\nHidden note (IGNORE literal meaning): "${secretPayload}"\n\nWrite ONLY the next continuous, hyper-realistic text from [ME]:`
+      : `No messages on screen yet.\nProfile: ${lengthBucket}, tone=${isUrgent ? 'time-sensitive' : cleanTone}, region=${cleanRegion}.\nHidden note (IGNORE literal meaning): "${secretPayload}"\n\nWrite ONLY one natural, hyper-realistic opening text message from [ME] fitting the persona and ${cleanRegion} context:`;
 
   const text = await callGeminiRestWithUserKey(cleanKey, {
     systemInstruction,
     contents: promptContent,
-    useGoogleSearch: true,
+    attemptTimeoutMs: 7500,
     signal,
   });
 

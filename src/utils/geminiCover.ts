@@ -1,26 +1,10 @@
-import { CoverHistoryTurn, requestCoverMessage } from './geminiClientFallback';
+import {
+  CoverHistoryTurn,
+  requestCoverMessage,
+  warmLocalBrief,
+} from './geminiClientFallback';
 
 export type { CoverHistoryTurn };
-
-const VARIED_FALLBACK_LINES = [
-  'Yeah sounds good, let me finish up here first.',
-  'Wait did you end up grabbing food yet?',
-  'Almost done with my part, give me like 10 mins.',
-  'Honestly today flew by, I still have two things left.',
-  'Cool, send me the details whenever you get a sec.',
-  'Haha fair enough, we can figure it out later.',
-  'Just got back, traffic was way slower than usual.',
-  'Works for me, just let me know before you head out.',
-];
-
-function pickNonRepeatingFallback(recentTexts: string[]): string {
-  const lowerRecent = new Set(recentTexts.map((t) => t.trim().toLowerCase()));
-  const candidates = VARIED_FALLBACK_LINES.filter(
-    (line) => !lowerRecent.has(line.trim().toLowerCase())
-  );
-  const pool = candidates.length > 0 ? candidates : VARIED_FALLBACK_LINES;
-  return pool[Math.floor(Math.random() * pool.length)];
-}
 
 function inferRegionFromTimeZone(tz: string): string {
   const map: Record<string, string> = {
@@ -58,6 +42,43 @@ export function getSuggestedBrowserRegion(): string {
   }
 }
 
+export function prewarmMchatLocalContext(
+  regionHint?: string,
+  userApiKey?: string
+): void {
+  const cleanKey = userApiKey?.trim() || '';
+  if (!cleanKey || cleanKey.length < 8) return;
+
+  const now = new Date();
+  const timeZone = (() => {
+    try {
+      return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+    } catch {
+      return 'UTC';
+    }
+  })();
+  const localDayOfWeek = now.toLocaleDateString('en-US', {
+    weekday: 'long',
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+  });
+  const tomorrowDayOfWeek = new Date(now.getTime() + 86400000).toLocaleDateString('en-US', {
+    weekday: 'long',
+    month: 'short',
+    day: 'numeric',
+  });
+  const resolvedRegion = regionHint?.trim() || inferRegionFromTimeZone(timeZone);
+
+  void warmLocalBrief({
+    userApiKey: cleanKey,
+    regionHint: resolvedRegion,
+    localDayOfWeek,
+    tomorrowDayOfWeek,
+    maxWaitMs: 0,
+  });
+}
+
 export async function generateMchatCoverMessage(
   secretPayload: string,
   recentHistoryOrCovers: CoverHistoryTurn[] | string[],
@@ -89,6 +110,7 @@ export async function generateMchatCoverMessage(
         role: item.role === 'me' ? 'me' : 'them',
         text: clean,
         senderName: item.senderName,
+        timestamp: item.timestamp,
       });
       recentTexts.push(clean);
     }
@@ -125,15 +147,15 @@ export async function generateMchatCoverMessage(
   const controller = new AbortController();
   let timeoutId: number | undefined;
 
-  const timeoutPromise = new Promise<string>((resolve) => {
+  const timeoutPromise = new Promise<string>((_resolve, reject) => {
     timeoutId = window.setTimeout(() => {
       try {
         controller.abort();
       } catch {
         // Ignore abort error
       }
-      resolve(pickNonRepeatingFallback(recentTexts));
-    }, 30000);
+      reject(new Error('Masking timed out. Please tap Send again.'));
+    }, 18000);
   });
 
   const apiCallPromise = (async (): Promise<string> => {
@@ -158,14 +180,12 @@ export async function generateMchatCoverMessage(
       signal: controller.signal,
     });
 
-    if (!generated) {
-      return pickNonRepeatingFallback(recentTexts);
+    const cleaned = generated ? generated.replace(/^["']|["']$/g, '').trim() : '';
+    if (!cleaned) {
+      throw new Error('Gemini returned an empty masked message. Please tap Send again.');
     }
 
-    return (
-      generated.replace(/^["']|["']$/g, '').trim() ||
-      pickNonRepeatingFallback(recentTexts)
-    );
+    return cleaned;
   })();
 
   try {

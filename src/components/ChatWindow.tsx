@@ -21,7 +21,10 @@ import {
   MchatUser,
   RevealRuleConfig,
 } from '../types';
-import { generateMchatCoverMessage } from '../utils/geminiCover';
+import {
+  generateMchatCoverMessage,
+  prewarmMchatLocalContext,
+} from '../utils/geminiCover';
 import {
   isGroupChatId,
   normalizeGroupMembers,
@@ -138,6 +141,12 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
   useEffect(() => {
     scrollAnchorRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages.length, activeChatEmail]);
+
+  useEffect(() => {
+    if (activeChatEmail && chatMaskingConfig.enabled && currentUser.gemini_api_key) {
+      prewarmMchatLocalContext(chatMaskingConfig.regionHint, currentUser.gemini_api_key);
+    }
+  }, [activeChatEmail, chatMaskingConfig.enabled, chatMaskingConfig.regionHint, currentUser.gemini_api_key]);
 
   const hideSecret = useCallback((msgId: string) => {
     if (timersRef.current[msgId]) {
@@ -313,10 +322,17 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
       .map((m) => {
         const sender = String(m.sender_email).trim().toLowerCase();
         const isMine = sender === cleanSender;
+        const ts = m.created_at
+          ? new Date(m.created_at).toLocaleTimeString([], {
+              hour: '2-digit',
+              minute: '2-digit',
+            })
+          : undefined;
         return {
           role: (isMine ? 'me' : 'them') as 'me' | 'them',
           text: m.cover_message.trim(),
           senderName: isGroupChat ? resolveSenderDisplay(sender) : undefined,
+          timestamp: ts,
         };
       });
 
