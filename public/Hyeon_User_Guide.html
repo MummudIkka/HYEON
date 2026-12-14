@@ -1,0 +1,2091 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>HYEON — Official User Guide &amp; Quick-Start Manual</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --cover-bg: #060911;
+      --cover-card: #0d1322;
+      --cover-border: #1e293b;
+      --bg: #ffffff;
+      --surface: #f8fafc;
+      --surface-alt: #f1f5f9;
+      --text: #0f172a;
+      --text-muted: #475569;
+      --text-subtle: #64748b;
+      --border: #e2e8f0;
+      --border-strong: #cbd5e1;
+      --blue: #0284c7;
+      --blue-soft: #e0f2fe;
+      --emerald: #10b981;
+      --emerald-dark: #047857;
+      --emerald-soft: #d1fae5;
+      --amber: #d97706;
+      --amber-soft: #fef3c7;
+      --rose: #e11d48;
+      --rose-soft: #ffe4e6;
+      --violet: #6d28d9;
+    }
+
+    * {
+      box-sizing: border-box;
+      -webkit-print-color-adjust: exact !important;
+      print-color-adjust: exact !important;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: #e2e8f0;
+      color: var(--text);
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      font-size: 13.5px;
+      line-height: 1.55;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    code, kbd, .mono {
+      font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    }
+
+    /* Floating Print Action Bar (Hidden when printing) */
+    .print-toolbar {
+      position: sticky;
+      top: 0;
+      z-index: 1000;
+      background: rgba(6, 9, 17, 0.94);
+      backdrop-filter: blur(10px);
+      border-bottom: 1px solid #1e293b;
+      padding: 10px 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      color: #f8fafc;
+    }
+
+    .print-toolbar-title {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 13px;
+      font-weight: 600;
+    }
+
+    .print-toolbar-title span.tag {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 11px;
+      padding: 2px 8px;
+      border-radius: 6px;
+      background: rgba(2, 132, 199, 0.2);
+      border: 1px solid rgba(2, 132, 199, 0.45);
+      color: #7dd3fc;
+    }
+
+    .print-toolbar-actions {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .print-btn {
+      appearance: none;
+      border: 0;
+      border-radius: 8px;
+      padding: 8px 14px;
+      background: #0284c7;
+      color: #ffffff;
+      font-family: 'Inter', sans-serif;
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      transition: background 0.15s ease;
+    }
+
+    .print-btn:hover {
+      background: #0369a1;
+    }
+
+    .print-hint {
+      font-size: 11.5px;
+      color: #94a3b8;
+    }
+
+    /* Document Container */
+    .manual-wrapper {
+      max-width: 860px;
+      margin: 28px auto 64px;
+      display: flex;
+      flex-direction: column;
+      gap: 28px;
+    }
+
+    /* Cover Sheet */
+    .cover-page {
+      background: var(--cover-bg);
+      color: #f8fafc;
+      border-radius: 16px;
+      padding: 52px 52px 44px;
+      min-height: 1050px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      position: relative;
+      overflow: hidden;
+      box-shadow: 0 24px 60px rgba(6, 9, 17, 0.28);
+      page: cover;
+      break-after: page;
+      page-break-after: always;
+    }
+
+    .cover-grid-bg {
+      position: absolute;
+      inset: 0;
+      background-image:
+        linear-gradient(to right, rgba(148, 163, 184, 0.06) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(148, 163, 184, 0.06) 1px, transparent 1px);
+      background-size: 36px 36px;
+      pointer-events: none;
+    }
+
+    .cover-glow {
+      position: absolute;
+      top: -120px;
+      right: -120px;
+      width: 480px;
+      height: 480px;
+      background: radial-gradient(circle, rgba(2, 132, 199, 0.22) 0%, rgba(16, 185, 129, 0.08) 45%, transparent 72%);
+      pointer-events: none;
+    }
+
+    .cover-top {
+      position: relative;
+      z-index: 2;
+    }
+
+    .cover-brand-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      border-bottom: 1px solid var(--cover-border);
+      padding-bottom: 20px;
+      margin-bottom: 54px;
+    }
+
+    .cover-logo {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .cover-logo-mark {
+      width: 38px;
+      height: 38px;
+      border-radius: 10px;
+      background: linear-gradient(135deg, #0284c7, #10b981);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-family: 'JetBrains Mono', monospace;
+      font-weight: 700;
+      font-size: 17px;
+      color: #ffffff;
+    }
+
+    .cover-logo-text {
+      font-family: 'JetBrains Mono', monospace;
+      font-weight: 700;
+      font-size: 16px;
+      letter-spacing: 0.2em;
+      color: #ffffff;
+    }
+
+    .cover-doc-badge {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 11px;
+      font-weight: 600;
+      padding: 5px 11px;
+      border-radius: 6px;
+      background: rgba(16, 185, 129, 0.14);
+      border: 1px solid rgba(16, 185, 129, 0.4);
+      color: #6ee7b7;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+    }
+
+    .cover-kicker {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 12px;
+      font-weight: 600;
+      color: #38bdf8;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      margin-bottom: 14px;
+    }
+
+    .cover-title {
+      font-size: 40px;
+      font-weight: 800;
+      line-height: 1.12;
+      letter-spacing: -0.03em;
+      color: #ffffff;
+      margin: 0 0 18px;
+    }
+
+    .cover-tagline {
+      font-size: 18px;
+      font-weight: 500;
+      line-height: 1.48;
+      color: #cbd5e1;
+      max-width: 620px;
+      margin: 0 0 28px;
+    }
+
+    .cover-founder-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      padding: 10px 16px;
+      border-radius: 10px;
+      background: #0d1322;
+      border: 1px solid #1e293b;
+      font-size: 13px;
+      color: #e2e8f0;
+    }
+
+    .cover-founder-pill strong {
+      color: #ffffff;
+      font-weight: 700;
+    }
+
+    .cover-toc {
+      position: relative;
+      z-index: 2;
+      margin-top: 44px;
+      background: rgba(13, 19, 34, 0.88);
+      border: 1px solid var(--cover-border);
+      border-radius: 14px;
+      padding: 24px 26px;
+    }
+
+    .cover-toc-label {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 11px;
+      font-weight: 600;
+      color: #94a3b8;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      margin-bottom: 14px;
+    }
+
+    .cover-toc-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 10px;
+    }
+
+    .cover-toc-item {
+      display: grid;
+      grid-template-columns: 98px 1fr;
+      gap: 14px;
+      align-items: baseline;
+      padding: 8px 10px;
+      border-radius: 8px;
+      background: rgba(255, 255, 255, 0.025);
+      border: 1px solid rgba(255, 255, 255, 0.05);
+    }
+
+    .cover-toc-ch {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 11px;
+      font-weight: 700;
+      color: #38bdf8;
+      text-transform: uppercase;
+    }
+
+    .cover-toc-desc {
+      font-size: 13px;
+      color: #e2e8f0;
+    }
+
+    .cover-toc-desc span {
+      display: block;
+      font-size: 11.5px;
+      color: #94a3b8;
+      margin-top: 2px;
+    }
+
+    .cover-footer {
+      position: relative;
+      z-index: 2;
+      border-top: 1px solid var(--cover-border);
+      padding-top: 18px;
+      margin-top: 32px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 12px;
+      font-size: 11.5px;
+      color: #94a3b8;
+    }
+
+    /* Interior Chapter Sheets */
+    .chapter-page {
+      background: var(--bg);
+      color: var(--text);
+      border-radius: 14px;
+      padding: 38px 44px 44px;
+      box-shadow: 0 10px 30px rgba(15, 23, 42, 0.08);
+      break-after: page;
+      page-break-after: always;
+    }
+
+    .chapter-page:last-of-type {
+      break-after: auto;
+      page-break-after: auto;
+    }
+
+    .chapter-header {
+      border-bottom: 2px solid var(--text);
+      padding-bottom: 14px;
+      margin-bottom: 22px;
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 16px;
+    }
+
+    .chapter-eyebrow {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--blue);
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      margin-bottom: 4px;
+    }
+
+    .chapter-title {
+      font-size: 24px;
+      font-weight: 800;
+      letter-spacing: -0.025em;
+      color: var(--text);
+      margin: 0;
+      line-height: 1.18;
+    }
+
+    .chapter-badge {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 10.5px;
+      font-weight: 600;
+      padding: 4px 9px;
+      border-radius: 6px;
+      background: var(--emerald-soft);
+      color: var(--emerald-dark);
+      border: 1px solid rgba(16, 185, 129, 0.35);
+      white-space: nowrap;
+    }
+
+    .lead {
+      font-size: 14px;
+      color: var(--text-muted);
+      margin: 0 0 20px;
+      line-height: 1.58;
+    }
+
+    h2.section-heading {
+      font-size: 16.5px;
+      font-weight: 700;
+      color: var(--text);
+      margin: 26px 0 10px;
+      letter-spacing: -0.015em;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    h2.section-heading .sec-tag {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 10.5px;
+      font-weight: 700;
+      padding: 2px 7px;
+      border-radius: 5px;
+      background: var(--blue-soft);
+      color: var(--blue);
+    }
+
+    p {
+      margin: 0 0 12px;
+      color: var(--text-muted);
+    }
+
+    /* Quick-Start Numbered Steps */
+    .steps-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 9px;
+      margin: 12px 0 20px;
+    }
+
+    .step-row {
+      display: flex;
+      align-items: flex-start;
+      gap: 12px;
+      padding: 10px 14px;
+      border-radius: 10px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }
+
+    .step-num {
+      width: 24px;
+      height: 24px;
+      border-radius: 999px;
+      background: var(--blue);
+      color: #ffffff;
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 11.5px;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      margin-top: 1px;
+    }
+
+    .step-num.green {
+      background: var(--emerald);
+    }
+
+    .step-body {
+      font-size: 13px;
+      color: var(--text);
+      line-height: 1.48;
+    }
+
+    .step-body strong {
+      font-weight: 700;
+      color: var(--text);
+    }
+
+    /* Callouts */
+    .callout {
+      border-radius: 10px;
+      padding: 12px 15px;
+      margin: 14px 0 18px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      font-size: 12.8px;
+      line-height: 1.5;
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }
+
+    .callout.blue {
+      background: #f0f9ff;
+      border-color: #bae6fd;
+      color: #0c4a6e;
+    }
+
+    .callout.emerald {
+      background: #ecfdf5;
+      border-color: #a7f3d0;
+      color: #064e3b;
+    }
+
+    .callout.amber {
+      background: #fffbeb;
+      border-color: #fde68a;
+      color: #78350f;
+    }
+
+    .callout-title {
+      font-weight: 700;
+      font-size: 12px;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      margin-bottom: 4px;
+      display: block;
+    }
+
+    /* Annotated Screen Mockup Card */
+    .mockup-card {
+      border: 1px solid var(--border-strong);
+      border-radius: 12px;
+      overflow: hidden;
+      margin: 18px 0 22px;
+      background: #ffffff;
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }
+
+    .mockup-chrome {
+      background: var(--surface-alt);
+      border-bottom: 1px solid var(--border);
+      padding: 8px 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .mockup-dots {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+    }
+
+    .mockup-dots span {
+      width: 9px;
+      height: 9px;
+      border-radius: 999px;
+      background: #cbd5e1;
+      display: inline-block;
+    }
+
+    .mockup-chrome-title {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--text-muted);
+    }
+
+    .mockup-canvas {
+      background: #0d1017;
+      padding: 18px;
+      color: #e2e8f0;
+      position: relative;
+      font-size: 11.5px;
+    }
+
+    .mockup-canvas.drift {
+      background: #14110f;
+      color: #f2ebe4;
+    }
+
+    /* Numbered Pin Badge */
+    .pin {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 20px;
+      height: 20px;
+      border-radius: 999px;
+      background: #0284c7;
+      color: #ffffff;
+      font-family: 'Inter', sans-serif;
+      font-size: 11px;
+      font-weight: 800;
+      line-height: 1;
+      border: 1.5px solid #ffffff;
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
+      flex-shrink: 0;
+      vertical-align: middle;
+    }
+
+    .pin.emerald {
+      background: #10b981;
+    }
+
+    .pin.abs {
+      position: absolute;
+      z-index: 10;
+    }
+
+    /* Button Legend ("What Every Button Does") */
+    .legend-box {
+      border-top: 1px solid var(--border);
+      background: #ffffff;
+      padding: 14px 18px;
+    }
+
+    .legend-title {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--blue);
+      margin: 0 0 10px;
+    }
+
+    .legend-list {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px 16px;
+      margin: 0;
+      padding: 0;
+      list-style: none;
+    }
+
+    .legend-list.single-col {
+      grid-template-columns: 1fr;
+    }
+
+    .legend-item {
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+      font-size: 12px;
+      line-height: 1.42;
+      color: var(--text-muted);
+    }
+
+    .legend-item strong {
+      color: var(--text);
+      font-weight: 700;
+    }
+
+    /* Internal Mockup UI Primitives */
+    .ui-grid-2 {
+      display: grid;
+      grid-template-columns: 1fr 1.25fr;
+      gap: 14px;
+    }
+
+    .ui-panel {
+      background: #191512;
+      border: 1px solid #2d2621;
+      border-radius: 10px;
+      padding: 12px;
+      position: relative;
+    }
+
+    .ui-panel.normal {
+      background: #121620;
+      border-color: rgba(255, 255, 255, 0.12);
+    }
+
+    .ui-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      padding: 5px 9px;
+      border-radius: 7px;
+      font-size: 10.5px;
+      font-weight: 600;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      background: rgba(255, 255, 255, 0.06);
+      color: #e2e8f0;
+      white-space: nowrap;
+      position: relative;
+    }
+
+    .ui-btn.purple {
+      background: #3b1d6e;
+      border-color: rgba(168, 85, 247, 0.5);
+      color: #ffffff;
+    }
+
+    .ui-btn.terra {
+      background: #d4532b;
+      border-color: #e15e35;
+      color: #ffffff;
+    }
+
+    .ui-btn.chip {
+      padding: 3px 7px;
+      font-size: 9.5px;
+      border-radius: 5px;
+      background: #120f0d;
+      border-color: #2d2621;
+      color: #cbbeb3;
+    }
+
+    .ui-btn.chip.active {
+      background: #261a14;
+      border-color: #d4532b;
+      color: #ffffff;
+    }
+
+    .ui-input {
+      background: #090b10;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      border-radius: 7px;
+      padding: 6px 9px;
+      font-size: 10.5px;
+      color: #94a3b8;
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .ui-input.drift {
+      background: #120f0d;
+      border-color: #2d2621;
+      color: #c5b9ae;
+    }
+
+    .ui-label {
+      font-size: 9.5px;
+      font-weight: 600;
+      color: #94a3b8;
+      margin-bottom: 4px;
+      display: block;
+    }
+
+    /* Keycaps & Tables */
+    kbd {
+      display: inline-block;
+      padding: 2px 6px;
+      font-size: 11px;
+      font-weight: 600;
+      color: #0f172a;
+      background: #f1f5f9;
+      border: 1px solid #cbd5e1;
+      border-bottom-width: 2px;
+      border-radius: 5px;
+    }
+
+    table.ref-table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 12px 0 18px;
+      font-size: 12px;
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }
+
+    table.ref-table th {
+      text-align: left;
+      background: var(--surface-alt);
+      color: var(--text);
+      font-weight: 700;
+      padding: 8px 10px;
+      border: 1px solid var(--border-strong);
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+
+    table.ref-table td {
+      padding: 8px 10px;
+      border: 1px solid var(--border);
+      color: var(--text-muted);
+      vertical-align: top;
+    }
+
+    table.ref-table td strong {
+      color: var(--text);
+    }
+
+    .two-col-cards {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 14px;
+      margin: 12px 0 18px;
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }
+
+    .mini-card {
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 13px 14px;
+      background: var(--surface);
+    }
+
+    .mini-card h4 {
+      margin: 0 0 6px;
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--text);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .mini-card p {
+      margin: 0;
+      font-size: 12px;
+      color: var(--text-muted);
+      line-height: 1.45;
+    }
+
+    .pill-blue {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 10px;
+      font-weight: 700;
+      padding: 2px 6px;
+      border-radius: 5px;
+      background: var(--blue-soft);
+      color: var(--blue);
+    }
+
+    .pill-emerald {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 10px;
+      font-weight: 700;
+      padding: 2px 6px;
+      border-radius: 5px;
+      background: var(--emerald-soft);
+      color: var(--emerald-dark);
+    }
+
+    .page-footer {
+      margin-top: 24px;
+      padding-top: 10px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      justify-content: space-between;
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 10px;
+      color: var(--text-subtle);
+    }
+
+    @media (max-width: 720px) {
+      .cover-page, .chapter-page {
+        padding: 26px 20px;
+        border-radius: 10px;
+      }
+      .cover-title {
+        font-size: 28px;
+      }
+      .ui-grid-2, .legend-list, .two-col-cards {
+        grid-template-columns: 1fr;
+      }
+      .cover-toc-item {
+        grid-template-columns: 1fr;
+        gap: 3px;
+      }
+      .print-hint {
+        display: none;
+      }
+    }
+
+    @page {
+      size: A4 portrait;
+      margin: 12mm 13mm;
+    }
+
+    @page cover {
+      margin: 0;
+    }
+
+    @media print {
+      html, body {
+        background: #ffffff !important;
+        margin: 0 !important;
+        padding: 0 !important;
+      }
+      .no-print {
+        display: none !important;
+      }
+      .manual-wrapper {
+        max-width: 100% !important;
+        margin: 0 !important;
+        gap: 0 !important;
+      }
+      .cover-page {
+        border-radius: 0 !important;
+        box-shadow: none !important;
+        min-height: 296mm;
+        padding: 20mm 18mm !important;
+      }
+      .chapter-page {
+        border-radius: 0 !important;
+        box-shadow: none !important;
+        padding: 2mm 0 0 !important;
+      }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Floating Non-Print Action Bar -->
+  <div class="print-toolbar no-print">
+    <div class="print-toolbar-title">
+      <span>HYEON — Official User Guide &amp; Quick-Start Manual</span>
+      <span class="tag">Print-Ready A4 / PDF</span>
+    </div>
+    <div class="print-toolbar-actions">
+      <span class="print-hint">Tip: Enable &ldquo;Background graphics&rdquo; in Print settings</span>
+      <button type="button" class="print-btn" onclick="window.print()">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect width="12" height="8" x="6" y="14"/></svg>
+        Print / Save as PDF (Ctrl + P)
+      </button>
+    </div>
+  </div>
+
+  <main class="manual-wrapper">
+
+    <!-- ===================================================================== -->
+    <!-- COVER PAGE                                                            -->
+    <!-- ===================================================================== -->
+    <section class="cover-page">
+      <div class="cover-grid-bg"></div>
+      <div class="cover-glow"></div>
+
+      <div class="cover-top">
+        <div class="cover-brand-row">
+          <div class="cover-logo">
+            <div class="cover-logo-mark">H</div>
+            <div class="cover-logo-text">HYEON</div>
+          </div>
+          <div class="cover-doc-badge">Official User Manual · v1.0</div>
+        </div>
+
+        <div class="cover-kicker">Step-by-Step Quick-Start Manual</div>
+        <h1 class="cover-title">HYEON — Official User Guide &amp; Quick-Start Manual</h1>
+        <p class="cover-tagline">
+          How to Use Hyeon&rsquo;s Disguised Vaults &amp; Steganographic Messaging
+        </p>
+
+        <div class="cover-founder-pill">
+          <span>Created &amp; Founded by <strong>Eshan N Mohammed</strong></span>
+        </div>
+
+        <div class="cover-toc">
+          <div class="cover-toc-label">What&rsquo;s Inside This Manual</div>
+          <div class="cover-toc-grid">
+            <div class="cover-toc-item">
+              <div class="cover-toc-ch">Chapter 01</div>
+              <div class="cover-toc-desc">
+                Getting Started &amp; Creating Your Account / Security Vault
+                <span>Splash intro, Normal vs. Drift workspace choice, 2-step signup, Gemini API key setup, and cross-device vault sync.</span>
+              </div>
+            </div>
+            <div class="cover-toc-item">
+              <div class="cover-toc-ch">Chapter 02</div>
+              <div class="cover-toc-desc">
+                Setting Up &amp; Unlocking Your Custom Disguised Vault
+                <span>Generating playable Pacman, Calculator (1337=), Weather, or custom decoys, panic-locking, and hiding security buttons.</span>
+              </div>
+            </div>
+            <div class="cover-toc-item">
+              <div class="cover-toc-ch">Chapter 03</div>
+              <div class="cover-toc-desc">
+                Managing Masked Chats, Groups &amp; Workspaces
+                <span>Adding friends &amp; groups by mail ID, AI persona setup, Normal Mode vs. Drift Mode decay &amp; side-threads.</span>
+              </div>
+            </div>
+            <div class="cover-toc-item">
+              <div class="cover-toc-ch">Chapter 04</div>
+              <div class="cover-toc-desc">
+                Sending &amp; Decoding Secret Messages (Steganography)
+                <span>Over-the-shoulder Hide Message typing, realistic live cover stories, and custom Reveal Rules to decode payloads.</span>
+              </div>
+            </div>
+            <div class="cover-toc-item">
+              <div class="cover-toc-ch">Chapter 05</div>
+              <div class="cover-toc-desc">
+                Every Additional Feature, Setting, Shortcut &amp; Pro Tip
+                <span>Live API key swapping, QR mobile invite, interactive game tutorial, complete trigger &amp; shortcut cheat sheet.</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="cover-footer">
+        <span>HYEON · Private conversations, hidden in plain sight.</span>
+        <span class="mono">Created &amp; Founded by Eshan N Mohammed</span>
+      </div>
+    </section>
+
+    <!-- ===================================================================== -->
+    <!-- CHAPTER 1: GETTING STARTED & CREATING YOUR ACCOUNT / VAULT            -->
+    <!-- ===================================================================== -->
+    <section class="chapter-page">
+      <header class="chapter-header">
+        <div>
+          <div class="chapter-eyebrow">Chapter 01 · First-Time Setup</div>
+          <h1 class="chapter-title">Getting Started &amp; Creating Your Account / Vault</h1>
+        </div>
+        <span class="chapter-badge">~2 Min Setup</span>
+      </header>
+
+      <p class="lead">
+        When you open HYEON for the first time, a 3-second intro screen plays (unless a Camouflage Lock screen is already active). Press <kbd>Enter</kbd>, <kbd>Space</kbd>, <kbd>Esc</kbd>, or click <strong>Enter HYEON</strong> in the bottom-right corner to skip straight to the Sign-Up &amp; Login screen.
+      </p>
+
+      <div class="callout blue">
+        <span class="callout-title">Before You Start — What You Need</span>
+        1. A valid <strong>Gmail address</strong> ending in <code>@gmail.com</code> (required for account access).<br />
+        2. A personal <strong>Gemini API key</strong> (available free from Google AI Studio) to power AI cover messages, custom reveal rules, and app camouflage disguises.
+      </div>
+
+      <h2 class="section-heading"><span class="sec-tag">STEP 1</span> Choose Workspace &amp; Enter Credentials</h2>
+      <p>
+        On the left panel, choose how you want HYEON to look (you can switch anytime later). On the right panel, stay on <strong>Create Account</strong> (Step 1 of 2) to register a new account and initialize your synced security vault.
+      </p>
+
+      <!-- Mockup 1A: Auth Screen Step 1 -->
+      <div class="mockup-card">
+        <div class="mockup-chrome">
+          <div class="mockup-dots"><span></span><span></span><span></span></div>
+          <span class="mockup-chrome-title">SCREEN 1 · AuthScreen — Mode Picker &amp; Create Account (Step 1 of 2)</span>
+        </div>
+        <div class="mockup-canvas drift">
+          <div class="ui-grid-2">
+            <!-- Left Panel -->
+            <div class="ui-panel" style="display:flex;flex-direction:column;gap:10px;">
+              <div style="display:flex;justify-content:space-between;align-items:flex-start;">
+                <div>
+                  <div style="font-weight:800;font-size:17px;color:#fff;">HYEON</div>
+                  <div style="font-size:9.5px;color:#9c8f84;">Steganographic messaging · Permanent Supabase sync</div>
+                </div>
+                <span style="width:24px;height:24px;border-radius:999px;background:#241e1a;border:1px solid #362d27;display:inline-flex;align-items:center;justify-content:center;color:#d4532b;font-size:11px;">☾</span>
+              </div>
+
+              <div style="font-size:9.5px;color:#c5b9ae;display:flex;justify-content:space-between;">
+                <span>Choose workspace mode</span>
+                <span class="mono" style="color:#d4532b;">Normal Mode</span>
+              </div>
+
+              <div style="border:1.5px solid #d4532b;background:#221a16;border-radius:8px;padding:8px;position:relative;">
+                <span class="pin abs" style="top:-8px;right:-8px;">1</span>
+                <div style="font-weight:700;font-size:11px;color:#fff;">Normal Mode</div>
+                <div style="font-size:9.5px;color:#9c8f84;">Classic side-by-side chat list &amp; cover bubbles.</div>
+              </div>
+
+              <div style="border:1px solid #2d2621;background:#14110f;border-radius:8px;padding:8px;position:relative;">
+                <span class="pin abs" style="top:-8px;right:-8px;">2</span>
+                <div style="font-weight:700;font-size:11px;color:#e2d7cd;">Drift Mode</div>
+                <div style="font-size:9.5px;color:#9c8f84;">Ephemeral studio stream with visual decay &amp; side-threads.</div>
+              </div>
+
+              <div style="background:#13100e;border:1px solid #2b241f;border-radius:8px;padding:8px;position:relative;">
+                <span class="pin abs emerald" style="top:-8px;right:-8px;">3</span>
+                <div style="font-size:9px;color:#8e8176;display:flex;justify-content:space-between;margin-bottom:6px;">
+                  <span class="mono">Normal Chat Preview</span>
+                  <span class="mono" style="color:#d4532b;">Standard view</span>
+                </div>
+                <div style="background:#221d1a;border-radius:6px;padding:5px 7px;font-size:9px;width:82%;margin-bottom:4px;">Hey, did the audio stems finish exporting?</div>
+                <div style="background:#d4532b;border-radius:6px;padding:5px 7px;font-size:9px;width:82%;margin-left:auto;color:#fff;">Just wrapped the mix pass—sending note now.</div>
+              </div>
+            </div>
+
+            <!-- Right Panel -->
+            <div class="ui-panel" style="display:flex;flex-direction:column;gap:8px;">
+              <div style="display:flex;justify-content:space-between;align-items:center;">
+                <div>
+                  <div style="font-weight:700;font-size:14px;color:#fff;">Create Account</div>
+                  <div style="font-size:9.5px;color:#9c8f84;">Step 1 of 2 · Gmail, password, and Gemini API key.</div>
+                </div>
+                <span class="mono" style="color:#d4532b;font-size:10px;font-weight:700;">1/2</span>
+              </div>
+
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:4px;background:#120f0d;border:1px solid #2d2621;border-radius:8px;padding:3px;position:relative;">
+                <span class="pin abs" style="top:-8px;right:-8px;">4</span>
+                <div style="background:#261e19;border:1px solid #d4532b;border-radius:6px;padding:5px;text-align:center;font-weight:600;color:#fff;font-size:10.5px;">+ Create Account</div>
+                <div style="padding:5px;text-align:center;color:#9c8f84;font-size:10.5px;">→ Log In</div>
+              </div>
+
+              <div>
+                <span class="ui-label">Gmail Address</span>
+                <div class="ui-input drift"><span>✉ you@gmail.com</span><span class="pin">5</span></div>
+              </div>
+              <div>
+                <span class="ui-label">Display Name</span>
+                <div class="ui-input drift"><span>👤 Devon</span><span class="pin">6</span></div>
+              </div>
+              <div>
+                <span class="ui-label">Password</span>
+                <div class="ui-input drift"><span>🔑 ••••••••••••</span><span style="display:flex;align-items:center;gap:5px;"><span>👁</span><span class="pin">7</span></span></div>
+              </div>
+              <div>
+                <span class="ui-label">Gemini API Key</span>
+                <div class="ui-input drift"><span class="mono">🗝 AIzaSy••••••••••••••••</span><span style="display:flex;align-items:center;gap:5px;"><span>👁</span><span class="pin">8</span></span></div>
+              </div>
+
+              <div class="ui-btn terra" style="margin-top:4px;padding:8px;width:100%;font-size:11px;position:relative;">
+                Next: Reveal &amp; Camouflage Setup →
+                <span class="pin abs emerald" style="top:-7px;right:-7px;">9</span>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="legend-box">
+          <div class="legend-title">What Every Button &amp; Field Does</div>
+          <ul class="legend-list">
+            <li class="legend-item"><span class="pin">1</span><span><strong>Normal Mode</strong> — Select classic side-by-side chat list and clean chat bubbles.</span></li>
+            <li class="legend-item"><span class="pin">2</span><span><strong>Drift Mode</strong> — Select ephemeral studio stream with 1h–24h fading notes and branching side-threads.</span></li>
+            <li class="legend-item"><span class="pin emerald">3</span><span><strong>Live Mode Preview</strong> — Instantly previews how messages look in whichever workspace mode is selected.</span></li>
+            <li class="legend-item"><span class="pin">4</span><span><strong>Create Account / Log In Tabs</strong> — Switch between registering a new account and signing into an existing one.</span></li>
+            <li class="legend-item"><span class="pin">5</span><span><strong>Gmail Address</strong> — Enter your <code>@gmail.com</code> address. Only Gmail accounts are accepted.</span></li>
+            <li class="legend-item"><span class="pin">6</span><span><strong>Display Name</strong> — Enter your name shown in unmasked chats and group headers.</span></li>
+            <li class="legend-item"><span class="pin">7</span><span><strong>Password + Eye Icon</strong> — Create your login password; click the eye icon to peek/verify what you typed.</span></li>
+            <li class="legend-item"><span class="pin">8</span><span><strong>Gemini API Key + Eye Icon</strong> — Paste your personal Gemini API key; stored in your synced account vault so future logins only need Gmail &amp; password.</span></li>
+            <li class="legend-item"><span class="pin emerald">9</span><span><strong>Next: Reveal &amp; Camouflage Setup</strong> — Checks if your Gmail is available and advances to Step 2.</span></li>
+          </ul>
+        </div>
+      </div>
+
+      <h2 class="section-heading"><span class="sec-tag">STEP 2</span> Configure Your Reveal Rule, Disguise &amp; Control Locks</h2>
+      <p>
+        In Step 2 of 2, write or tap quick presets to tell HYEON three things in plain English: (1) how secret messages open, (2) what decoy app hides HYEON, and (3) how security buttons stay hidden from snooping eyes.
+      </p>
+
+      <!-- Mockup 1B: Auth Screen Step 2 -->
+      <div class="mockup-card">
+        <div class="mockup-chrome">
+          <div class="mockup-dots"><span></span><span></span><span></span></div>
+          <span class="mockup-chrome-title">SCREEN 2 · AuthScreen — Security &amp; Reveal Setup (Step 2 of 2)</span>
+        </div>
+        <div class="mockup-canvas drift">
+          <div class="ui-panel" style="display:flex;flex-direction:column;gap:10px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;">
+              <strong style="color:#fff;font-size:13px;">Security &amp; Reveal Setup</strong>
+              <span class="mono" style="color:#d4532b;font-size:10px;">2/2</span>
+            </div>
+
+            <div style="border:1px solid #2d2621;border-radius:8px;padding:9px;position:relative;">
+              <span class="pin abs" style="top:-8px;right:-8px;">1</span>
+              <span class="ui-label" style="color:#e2d7cd;">How would you like to access secret messages?</span>
+              <div style="display:flex;gap:5px;flex-wrap:wrap;margin-bottom:6px;">
+                <span class="ui-btn chip active">Click 3×</span>
+                <span class="ui-btn chip">Like (❤️)</span>
+                <span class="ui-btn chip">Hold 1.2s</span>
+                <span class="ui-btn chip">Tap time 2×</span>
+              </div>
+              <div class="ui-input drift">The secret message can be viewed after I click the message 3 times</div>
+            </div>
+
+            <div style="border:1px solid #2d2621;border-radius:8px;padding:9px;position:relative;">
+              <span class="pin abs" style="top:-8px;right:-8px;">2</span>
+              <span class="ui-label" style="color:#e2d7cd;">How would you like the app to be camouflaged or hidden?</span>
+              <div style="display:flex;gap:5px;flex-wrap:wrap;margin-bottom:6px;">
+                <span class="ui-btn chip">Pacman Game</span>
+                <span class="ui-btn chip active">Calculator (1337=)</span>
+                <span class="ui-btn chip">Weather (3× temp)</span>
+                <span class="ui-btn chip">No Disguise</span>
+              </div>
+              <div class="ui-input drift">The message app should act like a sleek dark-mode working calculator... unlocks when typing 1337 =</div>
+            </div>
+
+            <div style="border:1px solid #2d2621;border-radius:8px;padding:9px;position:relative;">
+              <span class="pin abs" style="top:-8px;right:-8px;">3</span>
+              <span class="ui-label" style="color:#e2d7cd;">How should Reveal Rule &amp; Security Camouflage buttons be hidden &amp; revealed?</span>
+              <div style="display:flex;gap:5px;flex-wrap:wrap;margin-bottom:6px;">
+                <span class="ui-btn chip active">Click title 3×</span>
+                <span class="ui-btn chip">2× click header</span>
+                <span class="ui-btn chip">Ctrl+Shift+H</span>
+                <span class="ui-btn chip">Type /vault</span>
+                <span class="ui-btn chip">Keep visible</span>
+              </div>
+              <div class="ui-input drift">Hide Reveal Rule &amp; Security Camouflage buttons until I click HYEON or Drift 3 times</div>
+            </div>
+
+            <div style="display:flex;align-items:center;gap:8px;font-size:10.5px;color:#cbbeb3;position:relative;">
+              <span style="width:13px;height:13px;border-radius:3px;background:#d4532b;display:inline-flex;align-items:center;justify-content:center;color:#fff;font-size:9px;">✓</span>
+              <span>Launch straight into the camouflage disguise after account creation</span>
+              <span class="pin" style="margin-left:auto;">4</span>
+            </div>
+
+            <div style="display:flex;gap:8px;position:relative;">
+              <div class="ui-btn" style="padding:7px 14px;">← Back <span class="pin" style="margin-left:4px;">5</span></div>
+              <div class="ui-btn terra" style="flex:1;padding:7px 14px;">Create Account in Normal Mode <span class="pin emerald" style="margin-left:6px;">6</span></div>
+            </div>
+          </div>
+        </div>
+        <div class="legend-box">
+          <div class="legend-title">What Every Option Does</div>
+          <ul class="legend-list">
+            <li class="legend-item"><span class="pin">1</span><span><strong>Secret Message Reveal Presets</strong> — Pick Click 3×, Like ❤️, Hold 1.2s, Tap time 2×, or write any custom gesture in plain English.</span></li>
+            <li class="legend-item"><span class="pin">2</span><span><strong>App Camouflage Presets</strong> — Pick a playable Pacman game, Calculator (<code>1337=</code>), Weather app (3× temp), No Disguise, or write your own custom disguise prompt.</span></li>
+            <li class="legend-item"><span class="pin">3</span><span><strong>Hidden Controls Presets</strong> — Hide security buttons behind a 3× title tap, header double-click, shortcut <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>H</kbd>, keyword <code>/vault</code>, or keep them visible.</span></li>
+            <li class="legend-item"><span class="pin">4</span><span><strong>Launch Straight Into Camouflage</strong> — Check this box if you want HYEON to lock into your decoy immediately after signup finishes.</span></li>
+            <li class="legend-item"><span class="pin">5</span><span><strong>Back Button</strong> — Return to Step 1 to fix your Gmail, Display Name, Password, or API key without losing entries.</span></li>
+            <li class="legend-item"><span class="pin emerald">6</span><span><strong>Create Account Button</strong> — Compiles your rules with Gemini, creates your Supabase profile, and saves your encrypted Account Security Vault.</span></li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="callout emerald">
+        <span class="callout-title">How Returning Login &amp; Vault Recovery Work</span>
+        To log in on any browser or phone later, tap <strong>Log In</strong>, enter only your <strong>Gmail Address</strong> and <strong>Password</strong>, and click <strong>Log In</strong>. HYEON automatically restores your entire <strong>Account Security Vault</strong> from Supabase—including your Gemini API key, Reveal Rule, Hidden Controls Rule, Camouflage HTML disguise, Workspace Mode, and all per-chat Masking Personas.
+      </div>
+
+      <div class="page-footer">
+        <span>HYEON Official User Guide</span>
+        <span>Chapter 01 · Getting Started &amp; Account Vault</span>
+      </div>
+    </section>
+
+    <!-- ===================================================================== -->
+    <!-- CHAPTER 2: SETTING UP & UNLOCKING YOUR CUSTOM DISGUISED VAULT         -->
+    <!-- ===================================================================== -->
+    <section class="chapter-page">
+      <header class="chapter-header">
+        <div>
+          <div class="chapter-eyebrow">Chapter 02 · Disguise &amp; OpSec Controls</div>
+          <h1 class="chapter-title">Setting Up &amp; Unlocking Your Custom Disguised Vault</h1>
+        </div>
+        <span class="chapter-badge">Camouflage Engine</span>
+      </header>
+
+      <p class="lead">
+        HYEON&rsquo;s <strong>Security Camouflage Protocol</strong> covers your entire screen with a real, interactive decoy web app built by Gemini from your prompt. Anyone opening your browser or glancing at your phone sees a working game, calculator, or weather dashboard—until you trigger your secret unlock sequence.
+      </p>
+
+      <h2 class="section-heading"><span class="sec-tag">SETUP</span> Creating or Updating Your Disguise Anytime</h2>
+      <div class="steps-grid">
+        <div class="step-row">
+          <div class="step-num">1</div>
+          <div class="step-body"><strong>Reveal Hidden Buttons (if hidden):</strong> Trigger your configured unlock gesture (for example, click the <strong>HYEON</strong> or <strong>Drift</strong> title 3 times) so the security buttons appear.</div>
+        </div>
+        <div class="step-row">
+          <div class="step-num">2</div>
+          <div class="step-body"><strong>Open Security Camouflage:</strong> Click <strong>Security Camouflage</strong> in the top header (Normal Mode) or <strong>Camouflage</strong> in the bottom-left utility dock (Drift Mode).</div>
+        </div>
+        <div class="step-row">
+          <div class="step-num">3</div>
+          <div class="step-body"><strong>Choose a Preset or Type Custom Prompt:</strong> Pick one of the three instant presets—or describe your own decoy app and unlock gesture—then click <strong>Generate &amp; Activate Protocol</strong>.</div>
+        </div>
+      </div>
+
+      <!-- Mockup 2A: Security Camouflage Modal -->
+      <div class="mockup-card">
+        <div class="mockup-chrome">
+          <div class="mockup-dots"><span></span><span></span><span></span></div>
+          <span class="mockup-chrome-title">SCREEN 3 · SecurityCamouflageModal — Custom Disguise &amp; Hidden Controls Rule</span>
+        </div>
+        <div class="mockup-canvas">
+          <div class="ui-panel normal" style="max-width:620px;margin:0 auto;display:flex;flex-direction:column;gap:10px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;">
+              <div>
+                <div style="font-weight:700;font-size:13.5px;color:#fff;">🛡 Security Camouflage Protocol</div>
+                <div style="font-size:9.5px;color:#94a3b8;">AI Camouflage Engine — disguise HYEON behind any interactive app</div>
+              </div>
+              <span style="color:#94a3b8;font-size:13px;">✕</span>
+            </div>
+
+            <div class="ui-input" style="position:relative;">
+              <span style="color:#94a3b8;">Protocol Status</span>
+              <span class="mono" style="color:#34d399;font-weight:700;">ACTIVE &amp; ARMED</span>
+              <span class="pin abs" style="top:-8px;right:-8px;">1</span>
+            </div>
+
+            <div>
+              <span class="ui-label">One-Click Instant Presets</span>
+              <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:7px;position:relative;">
+                <span class="pin abs" style="top:-8px;right:-8px;">2</span>
+                <div style="background:#0b0d13;border:1px solid rgba(255,255,255,0.12);border-radius:8px;padding:7px;">
+                  <div style="font-weight:700;font-size:10px;color:#fff;">🎮 Playable Pacman</div>
+                  <div style="font-size:9px;color:#94a3b8;">Unlock: Double-tap Pacman</div>
+                </div>
+                <div style="background:#0b0d13;border:1px solid #a855f7;border-radius:8px;padding:7px;">
+                  <div style="font-weight:700;font-size:10px;color:#fff;">🧮 Working Calculator</div>
+                  <div style="font-size:9px;color:#c4b5fd;">Unlock: Type 1337 and =</div>
+                </div>
+                <div style="background:#0b0d13;border:1px solid rgba(255,255,255,0.12);border-radius:8px;padding:7px;">
+                  <div style="font-weight:700;font-size:10px;color:#fff;">🌤 Live Weather</div>
+                  <div style="font-size:9px;color:#94a3b8;">Unlock: Triple-tap temp</div>
+                </div>
+              </div>
+            </div>
+
+            <div style="position:relative;">
+              <span class="ui-label">Custom Disguise &amp; Secret Unlock Trigger</span>
+              <div class="ui-input" style="min-height:44px;align-items:flex-start;">The message app should act like a sleek dark-mode working calculator... opens only when typing 1337 and pressing =.</div>
+              <span class="pin abs" style="top:14px;right:-8px;">3</span>
+            </div>
+
+            <div style="display:flex;justify-content:flex-end;gap:8px;position:relative;">
+              <div class="ui-btn" style="background:rgba(159,18,57,0.35);border-color:rgba(244,63,94,0.45);color:#fecdd3;">🛡 Disable Camouflage <span class="pin" style="margin-left:4px;">4</span></div>
+              <div class="ui-btn purple">✨ Generate &amp; Activate Protocol <span class="pin emerald" style="margin-left:4px;">5</span></div>
+            </div>
+
+            <div style="border-top:1px solid rgba(255,255,255,0.1);padding-top:9px;position:relative;">
+              <div style="display:flex;justify-content:space-between;font-size:9.5px;margin-bottom:5px;">
+                <span style="color:#cbd5e1;font-weight:600;">Hidden Buttons Rule (Reveal Rule &amp; Camouflage)</span>
+                <span class="mono" style="color:#c4b5fd;">Click HYEON 3×</span>
+              </div>
+              <div style="display:flex;gap:6px;">
+                <div class="ui-input" style="flex:1;">Hide until I click HYEON 3 times, or keep visible</div>
+                <div class="ui-btn">Update Rule <span class="pin" style="margin-left:4px;">6</span></div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="legend-box">
+          <div class="legend-title">What Every Button Does</div>
+          <ul class="legend-list">
+            <li class="legend-item"><span class="pin">1</span><span><strong>Protocol Status</strong> — Shows whether your disguise screen is currently <code>ACTIVE &amp; ARMED</code> or <code>DISABLED</code>.</span></li>
+            <li class="legend-item"><span class="pin">2</span><span><strong>One-Click Instant Presets</strong> — Auto-fills tested prompts for Pacman Arcade, Working Calculator (<code>1337 =</code>), or Weather Dashboard (<code>3× temp</code>).</span></li>
+            <li class="legend-item"><span class="pin">3</span><span><strong>Custom Disguise Prompt Box</strong> — Describe any disguise (e.g., Sudoku, Stock Ticker, Pomodoro Timer) AND the exact secret trigger to exit it.</span></li>
+            <li class="legend-item"><span class="pin">4</span><span><strong>Disable Camouflage</strong> — Disarms the disguise screen and removes the Panic Lock screen until re-enabled.</span></li>
+            <li class="legend-item"><span class="pin emerald">5</span><span><strong>Generate &amp; Activate Protocol</strong> — Builds the interactive decoy with Gemini, saves it to your vault, and locks HYEON behind it immediately.</span></li>
+            <li class="legend-item"><span class="pin">6</span><span><strong>Hidden Buttons Rule + Update Rule</strong> — Change anytime how <code>Reveal Rule</code>, <code>Masking</code>, <code>Change API Key</code>, <code>Security Camouflage</code>, and <code>Tutorial</code> buttons appear or vanish.</span></li>
+          </ul>
+        </div>
+      </div>
+
+      <h2 class="section-heading"><span class="sec-tag">UNLOCK &amp; PANIC LOCK</span> How the Decoy Behaves &amp; How to Enter Your Vault</h2>
+
+      <!-- Mockup 2B: Fullscreen Decoy Visual (Calculator & Pacman triggers) -->
+      <div class="mockup-card">
+        <div class="mockup-chrome">
+          <div class="mockup-dots"><span></span><span></span><span></span></div>
+          <span class="mockup-chrome-title">SCREEN 4 · Fullscreen Camouflage Overlay (Decoy Behavior &amp; Unlock Triggers)</span>
+        </div>
+        <div class="mockup-canvas" style="background:#05070b;">
+          <div class="ui-grid-2">
+            <!-- Calculator Example -->
+            <div style="background:#0f172a;border:1px solid #334155;border-radius:10px;padding:12px;position:relative;">
+              <div style="font-size:10px;color:#94a3b8;margin-bottom:6px;display:flex;justify-content:space-between;">
+                <span>Decoy Example A · Calculator</span>
+                <span class="mono" style="color:#38bdf8;">Real Arithmetic</span>
+              </div>
+              <div style="background:#020617;border:1px solid #1e293b;border-radius:7px;padding:8px 10px;text-align:right;margin-bottom:8px;position:relative;">
+                <div class="mono" style="font-size:9px;color:#64748b;">12 + 8 = 20 (normal math works)</div>
+                <div class="mono" style="font-size:18px;font-weight:700;color:#38bdf8;">1337</div>
+                <span class="pin abs" style="top:-7px;left:-7px;">1</span>
+              </div>
+              <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:4px;font-family:'JetBrains Mono',monospace;font-size:10px;">
+                <div style="background:#1e293b;padding:5px;border-radius:5px;text-align:center;">7</div>
+                <div style="background:#1e293b;padding:5px;border-radius:5px;text-align:center;">8</div>
+                <div style="background:#1e293b;padding:5px;border-radius:5px;text-align:center;">9</div>
+                <div style="background:#1e293b;padding:5px;border-radius:5px;text-align:center;color:#38bdf8;">÷</div>
+                <div style="background:#1e293b;padding:5px;border-radius:5px;text-align:center;">1</div>
+                <div style="background:#1e293b;padding:5px;border-radius:5px;text-align:center;">3</div>
+                <div style="background:#1e293b;padding:5px;border-radius:5px;text-align:center;">3</div>
+                <div style="background:#0284c7;padding:5px;border-radius:5px;text-align:center;font-weight:700;color:#fff;position:relative;">= <span class="pin abs emerald" style="top:-8px;right:-8px;">2</span></div>
+              </div>
+            </div>
+
+            <!-- Pacman + Emergency Shortcut Card -->
+            <div style="display:flex;flex-direction:column;gap:9px;">
+              <div style="background:#090b12;border:1px solid #1e293b;border-radius:10px;padding:11px;position:relative;">
+                <div style="font-size:10px;color:#94a3b8;margin-bottom:6px;display:flex;justify-content:space-between;">
+                  <span>Decoy Example B · Pacman Arcade</span>
+                  <span class="mono" style="color:#facc15;">SCORE 240</span>
+                </div>
+                <div style="background:#020308;border:1.5px solid #1d4ed8;border-radius:7px;padding:12px;display:flex;align-items:center;justify-content:space-around;">
+                  <span style="width:22px;height:22px;border-radius:999px;background:#facc15;display:inline-block;clip-path:polygon(100% 20%, 50% 50%, 100% 80%, 100% 100%, 0% 100%, 0% 0%, 100% 0%);position:relative;"></span>
+                  <span class="mono" style="color:#fde047;letter-spacing:4px;">· · · ·</span>
+                  <span style="color:#f43f5e;font-size:14px;">👾</span>
+                  <span class="pin abs" style="top:34px;left:54px;">3</span>
+                </div>
+              </div>
+
+              <div style="background:#0f172a;border:1px solid #10b981;border-radius:10px;padding:10px;position:relative;">
+                <span class="pin abs emerald" style="top:-8px;right:-8px;">4</span>
+                <div style="font-weight:700;font-size:10.5px;color:#6ee7b7;margin-bottom:3px;">Built-In Emergency Unlock (Always Works)</div>
+                <div style="font-size:10px;color:#cbd5e1;">
+                  Press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>U</kbd> (Mac: <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>U</kbd>) OR press <kbd>Esc</kbd> <strong>5 times</strong> within 2 seconds to exit any disguise immediately.
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="legend-box">
+          <div class="legend-title">How Disguise Interactions &amp; Panic Lock Work</div>
+          <ul class="legend-list">
+            <li class="legend-item"><span class="pin">1</span><span><strong>Normal Decoy Math / Play</strong> — Perform normal arithmetic (<code>12 + 8 =</code>), play Pacman, or check weather forecasts freely—nothing gives HYEON away.</span></li>
+            <li class="legend-item"><span class="pin emerald">2</span><span><strong>Secret Calculator Trigger</strong> — Type <code>1337</code> and tap <code>=</code> to send the hidden unlock signal and open HYEON instantly.</span></li>
+            <li class="legend-item"><span class="pin">3</span><span><strong>Secret Pacman / Weather Trigger</strong> — Double-tap Pacman directly on the game canvas (or triple-tap <code>72°F</code> on Weather) to unlock HYEON.</span></li>
+            <li class="legend-item"><span class="pin emerald">4</span><span><strong>Emergency Unlock &amp; Panic Lock</strong> — Use <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>U</kbd> or <code>5× Esc</code> if you ever forget your custom trigger. Once inside HYEON, click <strong>Lock</strong> in the header to snap straight back into the decoy.</span></li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="page-footer">
+        <span>HYEON Official User Guide</span>
+        <span>Chapter 02 · Disguised Vault &amp; Camouflage Protocol</span>
+      </div>
+    </section>
+
+    <!-- ===================================================================== -->
+    <!-- CHAPTER 3: MANAGING MASKED CHATS, GROUPS & WORKSPACES                 -->
+    <!-- ===================================================================== -->
+    <section class="chapter-page">
+      <header class="chapter-header">
+        <div>
+          <div class="chapter-eyebrow">Chapter 03 · Conversations &amp; Workspaces</div>
+          <h1 class="chapter-title">Managing Masked Chats, Groups &amp; Workspaces</h1>
+        </div>
+        <span class="chapter-badge">Normal &amp; Drift Modes</span>
+      </header>
+
+      <p class="lead">
+        HYEON runs in two seamlessly synced workspaces: <strong>Normal Mode</strong> (classic inbox + chat stream) and <strong>Drift Mode</strong> (ephemeral 3-column studio with fading timelines and branching side-threads). Contacts, groups, messages, and rules stay identical in both.
+      </p>
+
+      <div class="callout amber">
+        <span class="callout-title">Crucial Rule: Masked Chats vs. Unmasked Normal Chats</span>
+        • <strong>Creating a chat while Security Controls are VISIBLE</strong> opens <em>New Masked Chat Setup</em>—that chat or group is permanently <strong>LLM-masked</strong>, even after you hide the security buttons again.<br />
+        • <strong>Creating a chat while Security Controls are HIDDEN</strong> creates a regular <strong>unmasked</strong> chat by entering just a Gmail ID (or group name + member mail IDs) and displays real names.
+      </div>
+
+      <!-- Mockup 3A: Normal Mode Workspace -->
+      <div class="mockup-card">
+        <div class="mockup-chrome">
+          <div class="mockup-dots"><span></span><span></span><span></span></div>
+          <span class="mockup-chrome-title">SCREEN 5 · Normal Mode Workspace (Header + ContactsSidebar + ChatWindow)</span>
+        </div>
+        <div class="mockup-canvas" style="padding:12px;">
+          <!-- Header -->
+          <div style="background:#0f121a;border:1px solid rgba(255,255,255,0.1);border-radius:8px;padding:7px 10px;display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px;">
+            <div style="display:flex;align-items:center;gap:8px;position:relative;">
+              <strong class="mono" style="color:#fff;font-size:12px;border:1px dashed #38bdf8;padding:1px 5px;border-radius:4px;">HYEON</strong>
+              <span class="pin">1</span>
+              <span class="mono" style="font-size:9px;color:#34d399;">● DB CONNECTED</span>
+            </div>
+            <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;position:relative;">
+              <span class="ui-btn">⑂ Drift Mode</span>
+              <span class="ui-btn">🎮 Tutorial</span>
+              <span class="ui-btn">🛡 Security Camouflage</span>
+              <span class="ui-btn purple">🔒 Lock</span>
+              <span class="ui-btn">⊞ QR</span>
+              <span class="ui-btn">↪ Log Out</span>
+              <span class="pin abs emerald" style="top:-9px;right:-6px;">2</span>
+            </div>
+          </div>
+
+          <!-- Split Body -->
+          <div style="display:grid;grid-template-columns:225px 1fr;gap:10px;">
+            <!-- Sidebar -->
+            <div style="background:#0e1119;border:1px solid rgba(255,255,255,0.1);border-radius:8px;padding:9px;display:flex;flex-direction:column;gap:8px;">
+              <div style="display:flex;justify-content:space-between;align-items:center;position:relative;">
+                <span style="font-size:10px;color:#94a3b8;">New Chat</span>
+                <div style="display:flex;gap:3px;background:#090b10;padding:2px;border-radius:5px;border:1px solid rgba(255,255,255,0.1);">
+                  <span style="background:#3b1d6e;color:#fff;padding:2px 6px;border-radius:4px;font-size:9px;">Direct</span>
+                  <span style="color:#94a3b8;padding:2px 6px;font-size:9px;">Group</span>
+                </div>
+                <span class="pin abs" style="top:-8px;right:-8px;">3</span>
+              </div>
+              <div style="display:flex;gap:4px;">
+                <div class="ui-input" style="flex:1;padding:4px 7px;font-size:9.5px;">friend@gmail.com</div>
+                <span class="ui-btn purple" style="padding:4px 7px;font-size:9.5px;">+ New Chat</span>
+              </div>
+
+              <div style="border-top:1px solid rgba(255,255,255,0.08);padding-top:7px;position:relative;">
+                <span class="pin abs" style="top:2px;right:-6px;">4</span>
+                <div style="background:rgba(168,85,247,0.15);border-right:2px solid #c084fc;border-radius:6px;padding:7px;margin-bottom:5px;">
+                  <div style="display:flex;justify-content:space-between;font-weight:700;color:#fff;font-size:10.5px;">
+                    <span>Maya (Bio Class)</span>
+                    <span class="mono" style="font-size:9px;color:#94a3b8;">09:32</span>
+                  </div>
+                  <div style="font-size:9px;color:#cbd5e1;">Wait did prof mention chapter 4...</div>
+                </div>
+                <div style="padding:7px;border-radius:6px;border:1px solid rgba(255,255,255,0.05);">
+                  <div style="display:flex;justify-content:space-between;font-weight:600;color:#e2e8f0;font-size:10.5px;">
+                    <span>👥 Chem Lab Group</span>
+                    <span class="mono" style="font-size:9px;color:#94a3b8;">Yesterday</span>
+                  </div>
+                  <div style="font-size:9px;color:#94a3b8;">Group · 3 members</div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Main Chat Area -->
+            <div style="background:#0b0d13;border:1px solid rgba(255,255,255,0.1);border-radius:8px;display:flex;flex-direction:column;justify-content:space-between;overflow:hidden;">
+              <div style="background:#0f121a;border-bottom:1px solid rgba(255,255,255,0.1);padding:7px 10px;display:flex;align-items:center;justify-content:space-between;gap:5px;position:relative;">
+                <div>
+                  <div style="font-weight:700;font-size:11px;color:#fff;">Maya (Bio Class)</div>
+                  <div style="font-size:8.5px;color:#94a3b8;">Classmate + Notes · Click 3× to reveal</div>
+                </div>
+                <div style="display:flex;gap:4px;align-items:center;position:relative;">
+                  <span class="ui-btn" style="border-radius:999px;font-size:9px;">💬 Classmate + Notes</span>
+                  <span class="ui-btn" style="border-radius:999px;font-size:9px;">⌖ Reveal Rule</span>
+                  <span class="ui-btn" style="border-radius:999px;font-size:9px;">🔑 Change API Key</span>
+                  <span class="pin abs emerald" style="top:-8px;right:-6px;">5</span>
+                </div>
+              </div>
+
+              <div style="padding:10px;display:flex;flex-direction:column;gap:6px;position:relative;">
+                <span class="pin abs" style="top:6px;right:6px;">6</span>
+                <div style="background:#1e232d;color:#e2e8f0;padding:6px 10px;border-radius:10px;max-width:74%;font-size:10px;">
+                  Hey are we actually off tomorrow or is lab still running?
+                </div>
+                <div style="background:#3b1d6e;color:#fff;padding:6px 10px;border-radius:10px;max-width:74%;margin-left:auto;font-size:10px;">
+                  Wait lab is still on at 9 sadly, let&rsquo;s grab coffee after
+                </div>
+              </div>
+
+              <div style="background:#0f121a;border-top:1px solid rgba(255,255,255,0.1);padding:7px;display:flex;gap:5px;align-items:center;position:relative;">
+                <span class="pin abs" style="top:-8px;left:10px;">7</span>
+                <div class="ui-input" style="flex:1;padding:5px 8px;font-size:9.5px;">Type your secret message...</div>
+                <span class="ui-btn" style="font-size:9.5px;">👁 Hide Message</span>
+                <span class="ui-btn purple" style="font-size:9.5px;">Send ➤</span>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="legend-box">
+          <div class="legend-title">What Every Area &amp; Button Does</div>
+          <ul class="legend-list">
+            <li class="legend-item"><span class="pin">1</span><span><strong>HYEON Title Trigger</strong> — Click 3× (or press &amp; hold / double-click header, per your rule) to show or hide all security buttons.</span></li>
+            <li class="legend-item"><span class="pin emerald">2</span><span><strong>Top Bar Actions</strong> — Switch to <strong>Drift Mode</strong>, open <strong>QR</strong>, or <strong>Log Out</strong>. When hidden security controls are unlocked, <strong>Tutorial</strong>, <strong>Security Camouflage</strong>, and <strong>Lock</strong> also appear here.</span></li>
+            <li class="legend-item"><span class="pin">3</span><span><strong>Direct / Group New Chat</strong> — Toggle Direct or Group. Enter any member&rsquo;s mail ID and click <strong>New Chat</strong> (or <strong>Create Masked Group Chat</strong>).</span></li>
+            <li class="legend-item"><span class="pin">4</span><span><strong>Contacts Roster</strong> — Displays your Direct &amp; Group threads with their cover alias, timestamp, and latest innocent cover line.</span></li>
+            <li class="legend-item"><span class="pin emerald">5</span><span><strong>Chat Header Controls</strong> — Edit this thread&rsquo;s <strong>AI Masking Persona</strong>, update your global <strong>Reveal Rule</strong>, or <strong>Change API Key</strong>.</span></li>
+            <li class="legend-item"><span class="pin">6</span><span><strong>Cover Message Stream</strong> — Shows everyday cover bubbles to onlookers; perform your Reveal Rule on any bubble to reveal the secret text inside.</span></li>
+            <li class="legend-item"><span class="pin">7</span><span><strong>Composer &amp; Hide Message</strong> — Type your secret message, flip <strong>Hide Message</strong> ON to hide keystrokes on screen, and hit <strong>Send</strong>.</span></li>
+          </ul>
+        </div>
+      </div>
+
+      <h2 class="section-heading"><span class="sec-tag">PERSONA SETUP</span> Setting Up Masked Direct &amp; Group Chats</h2>
+      <!-- Mockup 3B: ChatMaskingSetupModal -->
+      <div class="mockup-card">
+        <div class="mockup-chrome">
+          <div class="mockup-dots"><span></span><span></span><span></span></div>
+          <span class="mockup-chrome-title">SCREEN 6 · ChatMaskingSetupModal — Direct/Group &amp; AI Persona Masking</span>
+        </div>
+        <div class="mockup-canvas">
+          <div class="ui-panel normal" style="max-width:620px;margin:0 auto;display:flex;flex-direction:column;gap:8px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;">
+              <strong style="color:#fff;font-size:12.5px;">🔒 New Masked Chat Setup</strong>
+              <span style="color:#94a3b8;">✕</span>
+            </div>
+
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;position:relative;">
+              <span class="pin abs" style="top:-8px;right:-8px;">1</span>
+              <div class="ui-btn" style="border-color:rgba(255,255,255,0.12);">👤 Direct (1-on-1)</div>
+              <div class="ui-btn purple" style="background:rgba(168,85,247,0.2);border-color:#c084fc;">👥 Group Chat</div>
+            </div>
+
+            <div style="position:relative;">
+              <span class="pin abs" style="top:-6px;right:-8px;">2</span>
+              <span class="ui-label">Add Group Members (by Mail ID) / Recipient Mail ID</span>
+              <div style="display:flex;gap:5px;margin-bottom:5px;">
+                <div class="ui-input" style="flex:1;">✉ classmate1@gmail.com</div>
+                <div class="ui-btn">+ Add</div>
+              </div>
+              <div style="display:flex;gap:5px;flex-wrap:wrap;">
+                <span class="ui-btn chip" style="background:rgba(168,85,247,0.18);border-color:#a855f7;color:#e9d5ff;">Member 1: alex@gmail.com ✕</span>
+                <span class="ui-btn chip" style="background:rgba(168,85,247,0.18);border-color:#a855f7;color:#e9d5ff;">Member 2: priya@gmail.com ✕</span>
+              </div>
+            </div>
+
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+              <div style="position:relative;">
+                <span class="ui-label">Display Name Alias (Real names stay hidden)</span>
+                <div class="ui-input">Chem Lab Group</div>
+                <span class="pin abs" style="top:14px;right:-6px;">3</span>
+              </div>
+              <div style="position:relative;">
+                <span class="ui-label">City / Region (Holidays, News, Cafes)</span>
+                <div class="ui-input">🌐 Bengaluru, India</div>
+                <span class="pin abs" style="top:14px;right:-6px;">4</span>
+              </div>
+            </div>
+
+            <div style="display:grid;grid-template-columns:1fr 1.6fr;gap:8px;">
+              <div style="position:relative;">
+                <span class="ui-label">Conversation Tone</span>
+                <div style="display:grid;grid-template-columns:1fr 1fr;gap:4px;">
+                  <span class="ui-btn" style="background:rgba(168,85,247,0.2);border-color:#c084fc;">Casual</span>
+                  <span class="ui-btn">Professional</span>
+                </div>
+                <span class="pin abs" style="top:14px;right:-6px;">5</span>
+              </div>
+              <div style="position:relative;">
+                <span class="ui-label">Age / Voice Profile (Gen-Z slang when teen/peer)</span>
+                <div style="display:flex;gap:4px;flex-wrap:wrap;">
+                  <span class="ui-btn chip" style="background:rgba(168,85,247,0.2);border-color:#c084fc;color:#fff;">Gen-Z / Teen (16–22)</span>
+                  <span class="ui-btn chip">Young Adult (23–29)</span>
+                  <span class="ui-btn chip">Adult (30–45)</span>
+                </div>
+                <span class="pin abs" style="top:14px;right:-6px;">6</span>
+              </div>
+            </div>
+
+            <div style="position:relative;">
+              <span class="pin abs" style="top:-6px;right:-8px;">7</span>
+              <span class="ui-label">Role Presets &amp; Masking Persona Prompt</span>
+              <div style="display:flex;gap:5px;flex-wrap:wrap;margin-bottom:5px;">
+                <span class="ui-btn chip" style="background:rgba(168,85,247,0.2);border-color:#c084fc;color:#fff;">🎓 Classmate + Notes</span>
+                <span class="ui-btn chip">📖 Teacher / Prof</span>
+                <span class="ui-btn chip">👥 Uncle / Relative</span>
+                <span class="ui-btn chip">💼 Coworker</span>
+                <span class="ui-btn chip">✎ Custom Persona</span>
+              </div>
+              <div class="ui-input" style="min-height:32px;">Act as a close classmate at my school. Keep texts casual, realistic, and continuous...</div>
+            </div>
+
+            <div style="display:flex;justify-content:flex-end;gap:6px;">
+              <span class="ui-btn">Cancel</span>
+              <span class="ui-btn purple">Create Masked Group <span class="pin emerald" style="margin-left:4px;">8</span></span>
+            </div>
+          </div>
+        </div>
+        <div class="legend-box">
+          <div class="legend-title">What Every Field &amp; Preset Does</div>
+          <ul class="legend-list">
+            <li class="legend-item"><span class="pin">1</span><span><strong>Direct / Group Switch</strong> — Choose 1-on-1 chat or a multi-person Group chat.</span></li>
+            <li class="legend-item"><span class="pin">2</span><span><strong>Recipient / Member Mail IDs</strong> — Add one friend or multiple group members by email (tap <strong>Add</strong> or press <kbd>Enter</kbd>/<kbd>,</kbd>). You are added automatically.</span></li>
+            <li class="legend-item"><span class="pin">3</span><span><strong>Display Name Alias</strong> — Sets the fake contact/group name shown in your inbox; real names and emails stay concealed.</span></li>
+            <li class="legend-item"><span class="pin">4</span><span><strong>City / Region Hint</strong> — Grounds cover stories in your real local weather, school holidays, news, and real neighborhood cafes.</span></li>
+            <li class="legend-item"><span class="pin">5</span><span><strong>Conversation Tone</strong> — Switch between <em>Casual</em> (natural everyday texting) and <em>Professional</em> (workplace/academic phrasing, zero slang).</span></li>
+            <li class="legend-item"><span class="pin">6</span><span><strong>Age / Voice Profile</strong> — Pick a preset chip or type a custom age/role (e.g., <em>18 yr old high school senior</em>) to tune vocabulary and Gen-Z cadence.</span></li>
+            <li class="legend-item"><span class="pin">7</span><span><strong>Role Presets &amp; Persona Prompt</strong> — Tap Classmate, Teacher, Relative, Coworker, or write any custom scenario in the prompt box.</span></li>
+            <li class="legend-item"><span class="pin emerald">8</span><span><strong>Create / Save Masking</strong> — Opens the masked conversation right away and syncs its persona config into your Account Vault.</span></li>
+          </ul>
+        </div>
+      </div>
+
+      <h2 class="section-heading"><span class="sec-tag">DRIFT STUDIO</span> Using Drift Mode (Decay, Time Scrubber &amp; Side-Threads)</h2>
+      <!-- Mockup 3C: Drift Workspace -->
+      <div class="mockup-card">
+        <div class="mockup-chrome">
+          <div class="mockup-dots"><span></span><span></span><span></span></div>
+          <span class="mockup-chrome-title">SCREEN 7 · DriftWorkspace — 3-Column Ephemeral Studio</span>
+        </div>
+        <div class="mockup-canvas drift" style="padding:12px;">
+          <div style="display:grid;grid-template-columns:185px 1fr 175px;gap:8px;">
+            <!-- Left Column -->
+            <div class="ui-panel" style="display:flex;flex-direction:column;justify-content:space-between;gap:8px;padding:9px;">
+              <div>
+                <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;position:relative;">
+                  <div>
+                    <strong style="font-size:14px;color:#fff;">Drift</strong>
+                    <div style="font-size:8.5px;color:#8f8277;">Ephemeral notes</div>
+                  </div>
+                  <span style="width:24px;height:24px;border-radius:999px;border:1px solid #2f2722;display:inline-flex;align-items:center;justify-content:center;color:#d4532b;">☾</span>
+                  <span class="pin abs" style="top:-6px;right:-6px;">1</span>
+                </div>
+
+                <div style="display:flex;justify-content:space-between;font-size:9.5px;margin-bottom:5px;position:relative;">
+                  <span style="color:#9c8f84;">Active reels</span>
+                  <span style="color:#d4532b;font-weight:700;">+ New reel</span>
+                  <span class="pin abs" style="top:-8px;left:48px;">2</span>
+                </div>
+                <div style="background:#1c1613;border:1px solid #d4532b;border-radius:7px;padding:6px;margin-bottom:8px;">
+                  <div style="font-weight:700;font-size:10px;color:#fff;">Maya (Bio Class)</div>
+                  <div style="font-size:8.5px;color:#8f8277;">Wait lab is still on...</div>
+                </div>
+
+                <div style="border-top:1px solid #221c18;padding-top:6px;margin-bottom:8px;position:relative;">
+                  <div style="font-size:9px;color:#9c8f84;margin-bottom:4px;">Decay window</div>
+                  <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:3px;">
+                    <span class="ui-btn chip">1h</span>
+                    <span class="ui-btn chip">6h</span>
+                    <span class="ui-btn chip active">24h</span>
+                  </div>
+                  <span class="pin abs" style="top:2px;right:-6px;">3</span>
+                </div>
+
+                <div style="border-top:1px solid #221c18;padding-top:6px;position:relative;">
+                  <div style="font-size:9px;color:#9c8f84;display:flex;justify-content:space-between;margin-bottom:4px;">
+                    <span>Time drift preview</span>
+                    <span class="mono" style="color:#d4532b;">Now</span>
+                  </div>
+                  <div style="height:4px;border-radius:99px;background:linear-gradient(to right,#d4532b 35%,#2e2620 35%);position:relative;">
+                    <span style="position:absolute;left:32%;top:-4px;width:11px;height:11px;border-radius:999px;background:#d4532b;border:2px solid #f5ebe4;"></span>
+                  </div>
+                  <span class="pin abs" style="top:0px;right:-6px;">4</span>
+                </div>
+              </div>
+
+              <div style="border-top:1px solid #221c18;padding-top:6px;font-size:9px;color:#9c8f84;display:flex;flex-wrap:wrap;gap:5px;position:relative;">
+                <span>💬 Normal Mode</span><span>🎮 Tutorial</span><span>⌖ Reveal Rule</span><span>🔑 API Key</span><span>🛡 Camouflage</span><span>🔒 Lock</span><span>⊞ QR</span>
+                <span class="pin abs emerald" style="bottom:-6px;right:-6px;">5</span>
+              </div>
+            </div>
+
+            <!-- Center Stream -->
+            <div class="ui-panel" style="display:flex;flex-direction:column;justify-content:space-between;padding:9px;">
+              <div style="border-bottom:1px solid #27201c;padding-bottom:6px;display:flex;justify-content:space-between;align-items:center;gap:4px;">
+                <strong style="font-size:11px;color:#fff;">Field Notes — Maya</strong>
+                <div style="display:flex;gap:3px;">
+                  <span class="ui-btn chip">Classmate</span>
+                  <span class="ui-btn chip">Reveal rule</span>
+                  <span class="ui-btn chip">API Key</span>
+                </div>
+              </div>
+
+              <div style="padding:10px 4px;display:flex;flex-direction:column;gap:8px;position:relative;">
+                <span class="pin abs" style="top:4px;right:4px;">6</span>
+                <div style="background:#161311;border:1px solid #2c2520;border-radius:9px;padding:7px;opacity:0.6;">
+                  <div style="font-size:9px;color:#8f8277;display:flex;justify-content:space-between;"><span>Maya</span><span>09:15</span></div>
+                  <div style="font-size:10px;">Did prof post the review sheet?</div>
+                </div>
+                <div style="display:flex;align-items:center;gap:5px;">
+                  <div style="flex:1;background:#1a1512;border:1px solid #d4532b;border-radius:9px;padding:7px;">
+                    <div style="font-size:9px;color:#d4532b;display:flex;justify-content:space-between;"><span>You</span><span>09:32</span></div>
+                    <div style="font-size:10px;color:#fff;">Yeah check the shared drive folder</div>
+                    <div style="display:flex;justify-content:space-between;margin-top:4px;font-size:8.5px;color:#d4532b;">
+                      <span>Side-thread</span><span>⑂ Branch</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div style="background:#1a1512;border:1px solid #2e2620;border-radius:999px;padding:4px 6px;display:flex;align-items:center;gap:5px;position:relative;">
+                <span class="ui-btn chip" style="border-radius:999px;">👁 Hide</span>
+                <span style="flex:1;font-size:9.5px;color:#7d7066;">Write a passing note...</span>
+                <span style="width:22px;height:22px;border-radius:999px;background:#d4532b;color:#fff;display:inline-flex;align-items:center;justify-content:center;font-weight:700;">↑</span>
+              </div>
+            </div>
+
+            <!-- Right Side-thread -->
+            <div class="ui-panel" style="display:flex;flex-direction:column;justify-content:space-between;padding:9px;position:relative;">
+              <span class="pin abs emerald" style="top:-6px;right:-6px;">7</span>
+              <div>
+                <div style="border-bottom:1px solid #27201c;padding-bottom:6px;font-weight:700;font-size:11px;color:#fff;margin-bottom:8px;">
+                  ⑂ Side-thread <span class="mono" style="font-size:9px;color:#8f8277;">1 note</span>
+                </div>
+                <div style="background:#161210;border:1px solid #27201c;border-radius:7px;padding:6px;margin-bottom:6px;font-size:9px;">
+                  <div style="color:#d4532b;">Parent Note</div>
+                  <div>Yeah check the shared drive folder</div>
+                </div>
+                <div style="background:#1d1714;border:1px solid #3d2e26;border-radius:7px;padding:6px;font-size:9px;">
+                  <div style="color:#d4532b;">You · 09:34</div>
+                  <div>Meet outside gate 2 instead</div>
+                </div>
+              </div>
+              <div style="background:#1a1512;border:1px solid #2e2620;border-radius:999px;padding:4px 6px;display:flex;align-items:center;gap:4px;">
+                <span style="font-size:10px;">👁</span>
+                <span style="flex:1;font-size:8.5px;color:#7d7066;">Reply...</span>
+                <span style="width:18px;height:18px;border-radius:999px;background:#d4532b;color:#fff;display:inline-flex;align-items:center;justify-content:center;font-size:9px;">↑</span>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="legend-box">
+          <div class="legend-title">What Every Drift Studio Control Does</div>
+          <ul class="legend-list">
+            <li class="legend-item"><span class="pin">1</span><span><strong>Drift Brand &amp; Moon Icon</strong> — Click <code>Drift</code> per your rule to toggle hidden security controls; tap the <strong>Moon</strong> icon to switch back to Normal Mode.</span></li>
+            <li class="legend-item"><span class="pin">2</span><span><strong>Active Reels &amp; + New Reel</strong> — Switch conversations or create Direct/Group reels (masked when controls are unlocked, normal when hidden).</span></li>
+            <li class="legend-item"><span class="pin">3</span><span><strong>Decay Window (1h / 6h / 24h)</strong> — Sets how quickly older notes visually dim and soften blur on screen over time.</span></li>
+            <li class="legend-item"><span class="pin">4</span><span><strong>Time Drift Preview Slider</strong> — Scrub forward in minutes/hours to preview how notes age and fade out without altering stored history.</span></li>
+            <li class="legend-item"><span class="pin emerald">5</span><span><strong>Bottom Studio Utilities</strong> — Quick links to <strong>Normal Mode</strong>, <strong>QR</strong>, and <strong>Log Out</strong>—plus hidden controls (<strong>Tutorial</strong>, <strong>Reveal Rule</strong>, <strong>Change API Key</strong>, <strong>Camouflage</strong>, and <strong>Lock</strong>) once unlocked.</span></li>
+            <li class="legend-item"><span class="pin">6</span><span><strong>Stream Cards &amp; Branch</strong> — Perform your Reveal Rule on any card to peek at its secret, or tap <strong>Branch</strong> to spawn a side-thread.</span></li>
+            <li class="legend-item"><span class="pin emerald">7</span><span><strong>Side-Thread Panel</strong> — Dedicated sub-conversation anchored to a parent card, with its own <strong>Hide</strong> eye switch and cover masking. On mobile phones, switch columns via the top <strong>Reels | Stream | Side-thread</strong> bar.</span></li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="page-footer">
+        <span>HYEON Official User Guide</span>
+        <span>Chapter 03 · Normal &amp; Drift Workspaces</span>
+      </div>
+    </section>
+
+    <!-- ===================================================================== -->
+    <!-- CHAPTER 4: SENDING & DECODING SECRET MESSAGES (STEGANOGRAPHY)         -->
+    <!-- ===================================================================== -->
+    <section class="chapter-page">
+      <header class="chapter-header">
+        <div>
+          <div class="chapter-eyebrow">Chapter 04 · AI Cover Steganography</div>
+          <h1 class="chapter-title">Sending &amp; Decoding Secret Messages</h1>
+        </div>
+        <span class="chapter-badge">Dual-Layer Messages</span>
+      </header>
+
+      <p class="lead">
+        Instead of hiding data inside image pixels (which chat apps strip or flag), HYEON uses <strong>Semantic AI Cover Steganography</strong>: every message you send in a masked chat stores two layers—an innocent, context-aware cover message visible on screen, and your hidden secret payload sealed inside.
+      </p>
+
+      <h2 class="section-heading"><span class="sec-tag">SEND SECRET</span> Writing &amp; Concealing a Message</h2>
+      <div class="steps-grid">
+        <div class="step-row">
+          <div class="step-num">1</div>
+          <div class="step-body"><strong>Open Any Masked Thread:</strong> Select your Direct or Group conversation. HYEON pre-warms local context (today&rsquo;s weather, holidays, and real cafes for your configured region) in the background so sending is fast.</div>
+        </div>
+        <div class="step-row">
+          <div class="step-num">2</div>
+          <div class="step-body"><strong>Protect Over-the-Shoulder Typing (Optional):</strong> Click <strong>Hide Message</strong> on the composer bar. Every character you type becomes invisible while your cursor remains visible so nobody standing nearby can read what you type.</div>
+        </div>
+        <div class="step-row">
+          <div class="step-num">3</div>
+          <div class="step-body"><strong>Send &amp; Auto-Mask:</strong> Press <strong>Send</strong> (or <kbd>Enter</kbd>). Gemini reads up to the last 24 on-screen turns, checks who spoke last and how many seconds/minutes elapsed, and writes a natural, realistic cover reply that hides your real text.</div>
+        </div>
+      </div>
+
+      <!-- Mockup 4A: Dual-Layer Steganographic Message Flow -->
+      <div class="mockup-card">
+        <div class="mockup-chrome">
+          <div class="mockup-dots"><span></span><span></span><span></span></div>
+          <span class="mockup-chrome-title">SCREEN 8 · Composer, Dual-Layer Cover Bubble &amp; Ephemeral Secret Unlock</span>
+        </div>
+        <div class="mockup-canvas" style="padding:16px;">
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:14px;">
+            <!-- Sealed State -->
+            <div style="background:#0b0d13;border:1px solid rgba(255,255,255,0.12);border-radius:10px;padding:11px;position:relative;">
+              <span class="pin abs" style="top:-8px;right:-8px;">1</span>
+              <div style="font-size:9.5px;color:#94a3b8;margin-bottom:7px;font-weight:600;">WHAT ONLOOKERS SEE (COVER LAYER)</div>
+              <div style="background:#3b1d6e;color:#ffffff;padding:9px 12px;border-radius:12px 12px 3px 12px;font-size:11px;">
+                Did prof move the bio quiz to Friday or are we still taking it tomorrow morning?
+              </div>
+              <div class="mono" style="text-align:right;font-size:9px;color:#64748b;margin-top:4px;">09:41 am</div>
+            </div>
+
+            <!-- Revealed State -->
+            <div style="background:#0b0d13;border:1px solid rgba(168,85,247,0.45);border-radius:10px;padding:11px;position:relative;">
+              <span class="pin abs emerald" style="top:-8px;right:-8px;">2</span>
+              <div style="font-size:9.5px;color:#6ee7b7;margin-bottom:7px;font-weight:600;">AFTER YOUR REVEAL GESTURE (UNLOCKED)</div>
+              <div style="display:flex;align-items:flex-end;gap:6px;">
+                <div style="flex:1;background:#3b1d6e;border:1.5px solid #c084fc;box-shadow:0 0 18px rgba(168,85,247,0.35);color:#ffffff;padding:8px 11px;border-radius:12px 12px 3px 12px;">
+                  <div class="mono" style="font-size:9px;color:#e9d5ff;margin-bottom:3px;">🔒 Secret payload (6s)</div>
+                  <div style="font-size:11px;font-weight:600;">Meet me behind the north library staircase at 4:15 PM</div>
+                </div>
+                <span style="width:26px;height:26px;border-radius:999px;background:rgba(244,63,94,0.22);border:1px solid #fb7185;display:inline-flex;align-items:center;justify-content:center;font-size:11px;position:relative;">
+                  ❤️
+                  <span class="pin abs" style="top:-10px;right:-8px;">3</span>
+                </span>
+              </div>
+              <div class="mono" style="text-align:right;font-size:9px;color:#c4b5fd;margin-top:4px;">09:41 am (timestamp tap target)</div>
+            </div>
+          </div>
+
+          <!-- Composer Bar with Hide Message ON -->
+          <div style="background:#0f121a;border:1px solid rgba(255,255,255,0.12);border-radius:10px;padding:8px 10px;display:flex;align-items:center;gap:8px;position:relative;">
+            <div class="ui-input" style="flex:1;border-color:#a855f7;">
+              <span style="color:#a855f7;">| <em style="color:#64748b;font-style:normal;">(typed letters invisible while Hide Message is ON)</em></span>
+              <span class="pin">4</span>
+            </div>
+            <div class="ui-btn" style="background:rgba(168,85,247,0.22);border-color:#c084fc;color:#e9d5ff;">
+              🚫 Hide Message <span class="pin emerald" style="margin-left:4px;">5</span>
+            </div>
+            <div class="ui-btn purple">Send ➤</div>
+          </div>
+        </div>
+        <div class="legend-box">
+          <div class="legend-title">How Decoding &amp; Stealth Typing Work</div>
+          <ul class="legend-list">
+            <li class="legend-item"><span class="pin">1</span><span><strong>Cover Message Bubble</strong> — Only the harmless, conversation-accurate cover story is shown by default. Matches length and urgency without leaking your secret words.</span></li>
+            <li class="legend-item"><span class="pin emerald">2</span><span><strong>Unlocked Secret Payload</strong> — Performing your Reveal Rule opens the real text inside the bubble with a glowing purple/terracotta frame, then auto-hides when your timer expires.</span></li>
+            <li class="legend-item"><span class="pin">3</span><span><strong>Heart / Thumbs-Up Reaction Button</strong> — Automatically appears next to masked messages whenever your Reveal Rule uses <code>like_reaction</code> mode (double-tapping the bubble also toggles Like).</span></li>
+            <li class="legend-item"><span class="pin">4</span><span><strong>Dual-Purpose Input Box</strong> — Types your message normally OR triggers hidden controls if you type your secret keyword (e.g. <code>/vault</code>) and hit Send.</span></li>
+            <li class="legend-item"><span class="pin emerald">5</span><span><strong>Hide Message Switch</strong> — Turns input text completely transparent on screen while keeping your cursor active so shoulder-surfers see nothing.</span></li>
+          </ul>
+        </div>
+      </div>
+
+      <h2 class="section-heading"><span class="sec-tag">REVEAL RULE</span> Customizing How Secrets Unlock</h2>
+      <!-- Mockup 4B: RevealRuleModal -->
+      <div class="mockup-card">
+        <div class="mockup-chrome">
+          <div class="mockup-dots"><span></span><span></span><span></span></div>
+          <span class="mockup-chrome-title">SCREEN 9 · RevealRuleModal — Message Reveal Trigger Configurator</span>
+        </div>
+        <div class="mockup-canvas">
+          <div class="ui-panel normal" style="max-width:560px;margin:0 auto;display:flex;flex-direction:column;gap:9px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;">
+              <strong style="color:#fff;font-size:12.5px;">⌖ Message Reveal Trigger</strong>
+              <span style="color:#94a3b8;">✕</span>
+            </div>
+
+            <div class="ui-input" style="position:relative;">
+              <span style="color:#94a3b8;">Active Rule:</span>
+              <span class="mono" style="color:#c4b5fd;">Tap any bubble to reveal secret for 6s</span>
+              <span class="pin abs" style="top:-8px;right:-8px;">1</span>
+            </div>
+
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;position:relative;">
+              <span class="pin abs" style="top:-8px;right:-8px;">2</span>
+              <div style="background:#0b0d13;border:1px solid #a855f7;border-radius:7px;padding:7px;">
+                <div style="font-weight:700;font-size:10px;color:#fff;">⌖ Click 3× to View</div>
+                <div style="font-size:9px;color:#94a3b8;">Secret opens on 3rd tap</div>
+              </div>
+              <div style="background:#0b0d13;border:1px solid rgba(255,255,255,0.12);border-radius:7px;padding:7px;">
+                <div style="font-weight:700;font-size:10px;color:#fff;">❤️ Like to View</div>
+                <div style="font-size:9px;color:#94a3b8;">Real message appears when liked</div>
+              </div>
+              <div style="background:#0b0d13;border:1px solid rgba(255,255,255,0.12);border-radius:7px;padding:7px;">
+                <div style="font-weight:700;font-size:10px;color:#fff;">✋ Hold 1.2s to View</div>
+                <div style="font-size:9px;color:#94a3b8;">Press &amp; hold bubble to unlock</div>
+              </div>
+              <div style="background:#0b0d13;border:1px solid rgba(255,255,255,0.12);border-radius:7px;padding:7px;">
+                <div style="font-weight:700;font-size:10px;color:#fff;">🕒 Double-Tap Time</div>
+                <div style="font-size:9px;color:#94a3b8;">Tap message timestamp 2×</div>
+              </div>
+            </div>
+
+            <div style="position:relative;">
+              <span class="ui-label">Describe How to View Real Messages</span>
+              <div class="ui-input" style="min-height:36px;">Hold the message for 1.5s and hide again after 8 seconds</div>
+              <span class="pin abs" style="top:14px;right:-8px;">3</span>
+            </div>
+
+            <div style="display:flex;justify-content:space-between;align-items:center;">
+              <span class="ui-btn">↺ Reset Default (1-Tap) <span class="pin" style="margin-left:4px;">4</span></span>
+              <span class="ui-btn purple">✨ Apply Reveal Rule <span class="pin emerald" style="margin-left:4px;">5</span></span>
+            </div>
+          </div>
+        </div>
+        <div class="legend-box">
+          <div class="legend-title">What Every Button Does</div>
+          <ul class="legend-list">
+            <li class="legend-item"><span class="pin">1</span><span><strong>Active Rule Banner</strong> — Confirms the currently armed gesture and auto-relock timer across all chats.</span></li>
+            <li class="legend-item"><span class="pin">2</span><span><strong>Quick Reveal Presets</strong> — Tap Click 3×, Like ❤️, Hold 1.2s, or Double-Tap Time to populate a tested rule instantly.</span></li>
+            <li class="legend-item"><span class="pin">3</span><span><strong>Plain-English Rule Box</strong> — Describe any tap count, hold duration, thumbs-up/heart icon, or auto-hide timer (e.g., <em>"Tap timestamp 2× and keep open 10 seconds"</em>).</span></li>
+            <li class="legend-item"><span class="pin">4</span><span><strong>Reset Default (1-Tap)</strong> — Restores standard 1-tap bubble reveal for 6 seconds immediately.</span></li>
+            <li class="legend-item"><span class="pin emerald">5</span><span><strong>Apply Reveal Rule</strong> — Compiles your description, activates the new trigger on both Normal &amp; Drift streams, and saves it to your Account Vault.</span></li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="page-footer">
+        <span>HYEON Official User Guide</span>
+        <span>Chapter 04 · Sending &amp; Decoding Secret Messages</span>
+      </div>
+    </section>
+
+    <!-- ===================================================================== -->
+    <!-- CHAPTER 5: EVERY EXTRA FEATURE, SETTING, SHORTCUT & PRO TIP           -->
+    <!-- ===================================================================== -->
+    <section class="chapter-page">
+      <header class="chapter-header">
+        <div>
+          <div class="chapter-eyebrow">Chapter 05 · Complete Utilities &amp; Reference</div>
+          <h1 class="chapter-title">Every Additional Feature, Setting &amp; Pro Tip</h1>
+        </div>
+        <span class="chapter-badge">Power User Guide</span>
+      </header>
+
+      <p class="lead">
+        Beyond camouflaged vaults and cover messaging, HYEON includes live API key management, mobile QR invites, an interactive game-style onboarding tutorial, and keyboard triggers designed for zero-friction daily security.
+      </p>
+
+      <!-- Dual Mockup: ApiKeyModal & QrShareModal -->
+      <div class="mockup-card">
+        <div class="mockup-chrome">
+          <div class="mockup-dots"><span></span><span></span><span></span></div>
+          <span class="mockup-chrome-title">SCREEN 10 · Utility Modals (Change Gemini API Key &amp; Share Room / QR)</span>
+        </div>
+        <div class="mockup-canvas">
+          <div class="ui-grid-2" style="grid-template-columns:1.15fr 0.85fr;">
+            <!-- API Key Modal -->
+            <div class="ui-panel normal" style="display:flex;flex-direction:column;gap:8px;">
+              <div style="font-weight:700;font-size:12px;color:#fff;">🔑 Change Gemini API Key</div>
+              <div class="ui-input" style="position:relative;">
+                <span style="color:#94a3b8;">Active Key</span>
+                <span class="mono" style="color:#e2e8f0;">AIza••••••••9kQx</span>
+                <span class="pin abs" style="top:-8px;right:-8px;">1</span>
+              </div>
+              <div style="position:relative;">
+                <span class="ui-label">New Gemini API Key</span>
+                <div class="ui-input"><span class="mono">🔑 Paste new key (AIza...)</span><span>👁</span></div>
+                <span class="pin abs" style="top:14px;right:-8px;">2</span>
+              </div>
+              <div style="display:flex;justify-content:flex-end;gap:6px;margin-top:4px;">
+                <span class="ui-btn">Cancel</span>
+                <span class="ui-btn purple">✓ Verify &amp; Replace Key <span class="pin emerald" style="margin-left:4px;">3</span></span>
+              </div>
+            </div>
+
+            <!-- QR Share Modal -->
+            <div class="ui-panel normal" style="display:flex;flex-direction:column;align-items:center;gap:8px;text-align:center;">
+              <div style="font-weight:700;font-size:11.5px;color:#fff;width:100%;text-align:left;">⊞ Share HYEON Mobile Access</div>
+              <div style="background:#ffffff;padding:8px;border-radius:8px;position:relative;">
+                <svg width="64" height="64" viewBox="0 0 24 24" fill="#0b0d13"><path d="M3 3h8v8H3V3zm2 2v4h4V5H5zm8-2h8v8h-8V3zm2 2v4h4V5h-4zM3 13h8v8H3v-8zm2 2v4h4v-4H5zm10 0h2v2h-2v-2zm4 0h2v2h-2v-2zm-4 4h2v2h-2v-2zm4-2h2v4h-2v-4zm-6 2h2v2h-2v-2z"/></svg>
+                <span class="pin abs" style="top:-8px;right:-8px;">4</span>
+              </div>
+              <div class="ui-input" style="width:100%;font-size:9px;">
+                <span class="mono">https://mchat-smt1.vercel.app</span>
+                <span>↗</span>
+              </div>
+              <div class="ui-btn purple" style="width:100%;position:relative;">📋 Copy HYEON Link <span class="pin abs emerald" style="top:-8px;right:-6px;">5</span></div>
+            </div>
+          </div>
+        </div>
+        <div class="legend-box">
+          <div class="legend-title">What Every Utility Button Does</div>
+          <ul class="legend-list">
+            <li class="legend-item"><span class="pin">1</span><span><strong>Active Key Preview</strong> — Shows the masked prefix/suffix of your currently active Gemini key.</span></li>
+            <li class="legend-item"><span class="pin">2</span><span><strong>New Gemini API Key Input</strong> — Paste a fresh key (use the eye icon to verify it visually).</span></li>
+            <li class="legend-item"><span class="pin emerald">3</span><span><strong>Verify &amp; Replace Key</strong> — Tests the key live against Gemini before updating your database profile and synced Account Vault.</span></li>
+            <li class="legend-item"><span class="pin">4</span><span><strong>Scannable QR Code</strong> — Scan with a friend&rsquo;s phone camera to open HYEON instantly; tap <code>↗</code> to launch in a new tab.</span></li>
+            <li class="legend-item"><span class="pin emerald">5</span><span><strong>Copy HYEON Link</strong> — Copies the invite URL to your clipboard with confirmation feedback.</span></li>
+          </ul>
+        </div>
+      </div>
+
+      <h2 class="section-heading"><span class="sec-tag">GAME TUTORIAL</span> Interactive HUD Walkthrough (`GameTutorialOverlay`)</h2>
+      <div class="two-col-cards">
+        <div class="mini-card">
+          <h4>Welcome Prompt &amp; Spotlight Tour <span class="pill-blue">First Sign-In</span></h4>
+          <p>
+            After first sign-in (never blocking Camouflage lock), HYEON offers <strong>Start Tutorial</strong> or <strong>Skip for Now</strong>. Stepping through highlights every real button on screen with a tactical target box, segmented mission bar, and dual <strong>What It Does / How To Use It</strong> briefing cards.
+          </p>
+        </div>
+        <div class="mini-card">
+          <h4>Hidden Access &amp; Auto-Lock Safety <span class="pill-emerald">Controls Safe</span></h4>
+          <p>
+            Just like <strong>Reveal Rule</strong>, <strong>Security Camouflage</strong>, and <strong>Change API Key</strong>, the <strong>Tutorial</strong> (or mobile <strong>Tour</strong>) button is hidden whenever security controls are locked. Trigger your Hidden Controls unlock rule first, then click <strong>Tutorial</strong> in the header or Drift utilities to replay anytime—hidden controls auto-lock again on <strong>Finish Mission</strong> or <strong>Skip</strong>.
+          </p>
+        </div>
+      </div>
+
+      <h2 class="section-heading"><span class="sec-tag">CHEAT SHEET</span> Keyboard Shortcuts &amp; Secret Controls Triggers</h2>
+      <table class="ref-table">
+        <thead>
+          <tr>
+            <th style="width:28%;">Action / Trigger</th>
+            <th style="width:28%;">Shortcut or Gesture</th>
+            <th style="width:44%;">What It Does</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>Emergency Disguise Unlock</strong></td>
+            <td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>U</kbd> or <kbd>Esc</kbd> 5×</td>
+            <td>Exits any active fullscreen Camouflage screen within 2 seconds even if you forgot your custom decoy trigger.</td>
+          </tr>
+          <tr>
+            <td><strong>Show/Hide Controls (Title Tap)</strong></td>
+            <td>Click <strong>HYEON</strong> / <strong>Drift</strong> 3×</td>
+            <td>Toggles visibility of Masking, Reveal Rule, API Key, Camouflage, Lock, and Tutorial buttons (when <code>brand_multi_click</code> is set).</td>
+          </tr>
+          <tr>
+            <td><strong>Show/Hide Controls (Long-Press)</strong></td>
+            <td>Hold <strong>HYEON</strong> / <strong>Drift</strong> 1.2s</td>
+            <td>Reveals/hides security controls after pressing and holding the workspace title (when <code>brand_long_press</code> is set).</td>
+          </tr>
+          <tr>
+            <td><strong>Show/Hide Controls (Header)</strong></td>
+            <td>Double-click top header bar</td>
+            <td>Reveals/hides security controls when double-clicking empty space on the top bar (when <code>header_double_click</code> is set).</td>
+          </tr>
+          <tr>
+            <td><strong>Show/Hide Controls (Hotkey)</strong></td>
+            <td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>H</kbd> (customizable)</td>
+            <td>Instantly toggles hidden security buttons via keyboard (when <code>keyboard_shortcut</code> is set).</td>
+          </tr>
+          <tr>
+            <td><strong>Show/Hide Controls (Keyword)</strong></td>
+            <td>Type <code>/vault</code> in message box</td>
+            <td>Sending your secret phrase toggles security controls locally without sending anything to your chat partner.</td>
+          </tr>
+          <tr>
+            <td><strong>Cinematic Intro Skip</strong></td>
+            <td><kbd>Enter</kbd>, <kbd>Space</kbd>, or <kbd>Esc</kbd></td>
+            <td>Skips the opening HYEON animation immediately into Sign Up / Log In.</td>
+          </tr>
+          <tr>
+            <td><strong>Tutorial Navigation</strong></td>
+            <td><kbd>→</kbd> / <kbd>Enter</kbd>, <kbd>←</kbd>, <kbd>Esc</kbd></td>
+            <td>Moves to Next Mission, Previous Mission, or exits the Interactive Tutorial overlay.</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <h2 class="section-heading"><span class="sec-tag">PRO TIPS</span> Real-World Best Practices</h2>
+      <div class="callout emerald">
+        <span class="callout-title">4 Pro Tips for Bulletproof Cover &amp; Speed</span>
+        1. <strong>Set Your Real City / Region:</strong> Always enter your city in Masked Chat Setup. HYEON caches live local weather, school holidays, news, and real neighborhood cafes for 6 hours so cover messages never invent fake events and send in ~1–2 seconds.<br />
+        2. <strong>Quota Troubleshooting:</strong> Google AI Studio API keys created inside the <em>same</em> Google Cloud project share rate limits. If a new key triggers a quota warning, generate the replacement key inside a <strong>new Google Cloud project</strong> and swap it cleanly via <strong>Change API Key</strong>.<br />
+        3. <strong>Use Unmasked vs. Masked Intentionally:</strong> Create everyday non-sensitive chats while controls are <em>hidden</em>, and confidential chats while controls are <em>unlocked</em>—both stay synchronized permanently without mixing.<br />
+        4. <strong>Use <code>Escape</code> 5× as Muscle Memory:</strong> Memorize pressing <kbd>Esc</kbd> five times quickly so you can always recover out of any custom AI-built camouflage screen.
+      </div>
+
+      <div class="page-footer">
+        <span>HYEON Official User Guide · Created &amp; Founded by Eshan N Mohammed</span>
+        <span>Chapter 05 · Complete Utilities &amp; Reference</span>
+      </div>
+    </section>
+
+  </main>
+
+</body>
+</html>

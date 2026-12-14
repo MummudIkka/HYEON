@@ -333,6 +333,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
           text: m.cover_message.trim(),
           senderName: isGroupChat ? resolveSenderDisplay(sender) : undefined,
           timestamp: ts,
+          createdAtIso: m.created_at || undefined,
         };
       });
 
@@ -493,6 +494,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
           {showSecurityControls && onOpenMaskingSetup && (
             <button
               type="button"
+              data-tour="masking-btn"
               onClick={onOpenMaskingSetup}
               title="Configure how messages in this chat are masked"
               className="min-h-[36px] px-2.5 sm:px-3 py-1 rounded-full border border-white/15 bg-white/5 hover:bg-white/10 text-xs font-medium text-slate-200 flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
@@ -511,6 +513,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
             <>
               <button
                 type="button"
+                data-tour="reveal-rule-btn"
                 onClick={onOpenRevealRule}
                 title="Customize how hidden messages open or appear"
                 className="min-h-[36px] px-2.5 sm:px-3 py-1 rounded-full border border-white/15 bg-white/5 hover:bg-white/10 text-xs font-medium text-slate-200 flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
@@ -522,6 +525,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
 
               <button
                 type="button"
+                data-tour="api-key-btn"
                 onClick={onOpenApiKey}
                 title="Change your personal Gemini API key"
                 className="min-h-[36px] px-2.5 sm:px-3 py-1 rounded-full border border-white/15 bg-white/5 hover:bg-white/10 text-xs font-medium text-slate-200 flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
@@ -539,7 +543,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
         </div>
       </div>
 
-      <div className="flex-1 overflow-y-auto overflow-x-hidden p-4 sm:p-6 space-y-3">
+      <div data-tour="chat-stream" className="flex-1 overflow-y-auto overflow-x-hidden p-4 sm:p-6 space-y-3">
         {messages.length === 0 ? (
           <div className="h-full flex items-center justify-center text-center p-6">
             <p className="text-sm max-w-sm text-slate-400">
@@ -662,7 +666,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
         <div ref={scrollAnchorRef} />
       </div>
 
-      <div className="border-t border-white/10 bg-[#0f121a] p-3 sm:p-4 shrink-0 pb-[max(env(safe-area-inset-bottom),0.75rem)]">
+      <div data-tour="composer-bar" className="border-t border-white/10 bg-[#0f121a] p-3 sm:p-4 shrink-0 pb-[max(env(safe-area-inset-bottom),0.75rem)]">
         <form onSubmit={handleSend} className="flex flex-wrap sm:flex-nowrap items-center gap-2 max-w-5xl mx-auto">
           <input
             type="text"

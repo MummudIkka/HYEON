@@ -118,7 +118,7 @@ export const ContactsSidebar: React.FC<ContactsSidebarProps> = ({
         hideOnMobile ? 'hidden md:flex' : 'flex'
       } flex-col w-full md:w-80 lg:w-[340px] border-r border-white/10 bg-[#0e1119] shrink-0 h-full overflow-hidden`}
     >
-      <div className="p-4 border-b border-white/10 shrink-0 space-y-2.5">
+      <div data-tour="new-chat" className="p-4 border-b border-white/10 shrink-0 space-y-2.5">
         <div className="flex items-center justify-between gap-2">
           <span className="text-xs font-medium text-slate-400">New Chat</span>
           <div className="inline-flex rounded-lg bg-[#090b10] border border-white/10 p-0.5">
@@ -299,7 +299,7 @@ export const ContactsSidebar: React.FC<ContactsSidebarProps> = ({
         </form>
       </div>
 
-      <div className="flex-1 overflow-y-auto divide-y divide-white/5">
+      <div data-tour="contacts-list" className="flex-1 overflow-y-auto divide-y divide-white/5">
         {contacts.length === 0 ? (
           <div className="p-6 text-center text-slate-400 text-sm">
             No HYEON threads yet. Enter a mail ID above to start chatting.

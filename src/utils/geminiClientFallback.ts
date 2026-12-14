@@ -8,6 +8,7 @@ export interface CoverHistoryTurn {
   text: string;
   senderName?: string;
   timestamp?: string;
+  createdAtIso?: string;
 }
 
 function stripJsonCodeFence(raw: string): string {
@@ -877,7 +878,14 @@ export async function requestCoverMessage(params: {
   const personaNote = cleanPersona
     ? `USER-DEFINED RELATIONSHIP & PERSONA: "${cleanPersona}". ${groupNote} Stay 100% in this exact persona.${
         isClassmatePersona
-          ? ' Naturally include sending, attaching, or sharing class notes, notebook photos, study sheets, PDFs, or lecture summaries whenever fitting.'
+          ? /\b(notes?|pdf|scan|slides|worksheet|doc|drive|pages?)\b/.test(
+              historyTurns
+                .slice(-3)
+                .map((t) => t.text.toLowerCase())
+                .join(' ')
+            )
+            ? ' ANTI-REPETITION: Notes/PDFs/slides were ALREADY mentioned in recent messages—do NOT mention sending or scanning notes again! Move naturally to the next topic (quiz chapter, class/teacher comment, schedule, food/coffee, or clarifying a prior point).'
+            : ' Sound like a real student—classes, quizzes, schedule, study spots, and sharing/asking about notes when natural.'
           : ''
       }`
     : `${groupNote} Real everyday humans texting naturally.`;
@@ -888,7 +896,7 @@ export async function requestCoverMessage(params: {
       : 'TONE: CASUAL REAL HUMAN (natural texting cadence, contractions, everyday fragments, never AI-stiff).';
 
   const genZNote = isGenZVoice
-    ? 'GEN-Z CADENCE: Use genuine Gen-Z texting style (natural lowercase/fragments, 0–2 light organic slang markers like fr, ngl, lowkey, bet, rn, tbh, wdym when natural—never forced).'
+    ? 'GEN-Z CADENCE: Use genuine Gen-Z texting style (natural lowercase/fragments, 0–2 light organic slang markers when natural—never forced).'
     : cleanAge
     ? `AGE PROFILE: "${cleanAge}". Match this exact age group’s voice and vocabulary.`
     : '';
@@ -899,6 +907,17 @@ export async function requestCoverMessage(params: {
     day: 'numeric',
   });
 
+  const lastCreatedMs = lastTurn?.createdAtIso ? Date.parse(lastTurn.createdAtIso) : NaN;
+  const elapsedMs = Number.isFinite(lastCreatedMs) ? Math.max(0, Date.now() - lastCreatedMs) : null;
+  const elapsedLabel =
+    elapsedMs === null
+      ? 'unknown gap'
+      : elapsedMs < 120000
+      ? `${Math.max(1, Math.round(elapsedMs / 1000))}s ago (SAME MINUTE — immediate double-text; do NOT claim you already finished a slow task or scanned/sent something promised seconds ago)`
+      : elapsedMs < 3600000
+      ? `${Math.round(elapsedMs / 60000)}m ago`
+      : `${Math.round(elapsedMs / 3600000)}h ago`;
+
   const turnStateDirective =
     historyTurns.length === 0
       ? `SPEAKER TURN STATE: EMPTY CHAT. Open naturally as [ME]. NEVER reply as if [THEM] already texted or suggested a plan.`
@@ -908,9 +927,10 @@ export async function requestCoverMessage(params: {
             ? `[THEM] HAS NOT REPLIED YET to your last ${unansweredMyTurns.length} message(s)!`
             : `[THEM] HAS NOT SENT ANY MESSAGE IN THIS CHAT YET (${unansweredMyTurns.length} unanswered message(s) from [ME] on screen)!`
         }
+Elapsed time since last message: ${elapsedLabel}.
 Unanswered [ME] message(s) on screen: ${unansweredMyTurns.map((t) => `"${t.text}"`).join(' | ')}.
-HARD DOUBLE-TEXT RULE: Continue ONLY [ME]'s own unanswered message(s) (add a detail, correction, note mention, or related thought). NEVER say "yeah", "sounds good", "nice plan", "ok", "cool", "bet", "got it", "thanks", or pretend [THEM] answered!`
-      : `SPEAKER TURN STATE: [THEM] just said: "${lastTurn.text}". Respond directly to what they just said.`;
+HARD DOUBLE-TEXT RULE: Continue ONLY [ME]'s own unanswered message(s) coherently without repeating or contradicting them. NEVER say "yeah", "sounds good", "nice plan", "ok", "cool", "bet", "got it", "thanks", or pretend [THEM] answered!`
+      : `SPEAKER TURN STATE: [THEM] just said (${elapsedLabel}): "${lastTurn.text}". Respond directly to what they just said.`;
 
   const liveContextNote = `LIVE TIME & PLACE: Yesterday ${yesterdayLabel}, Today ${todayLabel}, local time ${timeLabel} (${cleanTz}), Tomorrow ${tomorrowLabel}, Region ${cleanRegion}.
 ${
@@ -918,7 +938,7 @@ ${
     ? `VERIFIED LIVE LOCAL BRIEF (${cleanRegion}):\n${localBrief}`
     : `VERIFIED LIVE LOCAL BRIEF: Unavailable — stick strictly to known calendar/time (${todayLabel}, ${timeLabel}, ${cleanRegion}) and on-screen messages.`
 }
-ZERO-FABRICATION RULE: NEVER invent fake events ("did u see the match yesterday", "enjoy the holiday tomorrow") or fake cafe names unless explicitly confirmed in VERIFIED LIVE LOCAL BRIEF or already in the transcript.`;
+ZERO-FABRICATION RULE: NEVER invent fake events (no fake matches yesterday, no fake holidays tomorrow) or fake cafe names unless explicitly confirmed in VERIFIED LIVE LOCAL BRIEF or already in the transcript.`;
 
   const systemInstruction = `You write hyper-realistic, forensically authentic continuous text messages in an ongoing chat so nobody could ever tell they are generated.
 ${personaNote}
@@ -926,10 +946,11 @@ ${toneNote}
 ${genZNote}
 ${liveContextNote}
 ${turnStateDirective}
-RULES:
-1. Inspect ALL previous messages on screen from top to bottom carefully and obey SPEAKER TURN STATE 100%.
-2. Output ONLY the single next plain-text message from [ME] (no citations like [1], no links, no timestamps, no speaker tags, no quotes).
-3. COMPLETELY IGNORE the actual words/meaning of the hidden note—match ONLY length (${lengthBucket}) and urgency (${isUrgent ? 'time-sensitive' : cleanTone}).`;
+OUTPUT JSON WITH:
+1. "screenAnalysis": inspect ALL previous messages on screen, timeline/elapsed gap, whether [THEM] replied, and topics already covered.
+2. "continuityBridge": explain how the next text advances smoothly without repeating topics (e.g., never mention notes twice in a row), contradicting earlier timelines, or faking replies.
+3. "message": ONLY the single next plain-text message from [ME] (no citations, no links, no timestamps, no speaker tags, no quotes).
+4. COMPLETELY IGNORE the actual words/meaning of the hidden note—match ONLY length (${lengthBucket}) and urgency (${isUrgent ? 'time-sensitive' : cleanTone}).`;
 
   const lastLabel = lastTurn
     ? lastTurn.senderName?.trim()
@@ -941,19 +962,39 @@ RULES:
 
   const promptContent =
     historyTurns.length > 0
-      ? `ON-SCREEN CONVERSATION TRANSCRIPT:\n${recentTextsList}\n\nLatest speaker on screen: [${lastLabel}]${
+      ? `ON-SCREEN CONVERSATION TRANSCRIPT:\n${recentTextsList}\n\nLatest speaker on screen: [${lastLabel}] (${elapsedLabel})${
           lastTurn.role === 'me'
             ? ' ([THEM] HAS NOT REPLIED YET — double-text ONLY from [ME], NO fake agreement!)'
             : ''
-        }.\nProfile: ${lengthBucket}, tone=${isUrgent ? 'time-sensitive' : cleanTone}.\nHidden note (IGNORE literal meaning): "${secretPayload}"\n\nWrite ONLY the next continuous, hyper-realistic text from [ME]:`
-      : `No messages on screen yet.\nProfile: ${lengthBucket}, tone=${isUrgent ? 'time-sensitive' : cleanTone}, region=${cleanRegion}.\nHidden note (IGNORE literal meaning): "${secretPayload}"\n\nWrite ONLY one natural, hyper-realistic opening text message from [ME] fitting the persona and ${cleanRegion} context:`;
+        }.\nProfile: ${lengthBucket}, tone=${isUrgent ? 'time-sensitive' : cleanTone}.\nHidden note (IGNORE literal meaning): "${secretPayload}"\n\nReturn JSON with screenAnalysis, continuityBridge, and the next hyper-realistic text from [ME]:`
+      : `No messages on screen yet.\nProfile: ${lengthBucket}, tone=${isUrgent ? 'time-sensitive' : cleanTone}, region=${cleanRegion}.\nHidden note (IGNORE literal meaning): "${secretPayload}"\n\nReturn JSON with screenAnalysis, continuityBridge, and one natural opening text message from [ME]:`;
 
-  const text = await callGeminiRestWithUserKey(cleanKey, {
+  const rawResponse = await callGeminiRestWithUserKey(cleanKey, {
     systemInstruction,
     contents: promptContent,
-    attemptTimeoutMs: 7500,
+    responseMimeType: 'application/json',
+    responseSchema: {
+      type: 'OBJECT',
+      properties: {
+        screenAnalysis: { type: 'STRING' },
+        continuityBridge: { type: 'STRING' },
+        message: { type: 'STRING' },
+      },
+      required: ['screenAnalysis', 'continuityBridge', 'message'],
+    },
+    attemptTimeoutMs: 8000,
     signal,
   });
+
+  let text = rawResponse;
+  try {
+    const parsed = JSON.parse(stripJsonCodeFence(rawResponse));
+    if (typeof parsed?.message === 'string' && parsed.message.trim()) {
+      text = parsed.message.trim();
+    }
+  } catch {
+    // Fallback to raw text if non-JSON
+  }
 
   const combinedLines = text
     .split('\n')

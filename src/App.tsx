@@ -6,6 +6,7 @@ import { ChatWindow } from './components/ChatWindow';
 import { CinematicIntro } from './components/CinematicIntro';
 import { ContactsSidebar } from './components/ContactsSidebar';
 import { DriftWorkspace } from './components/DriftWorkspace';
+import { GameTutorialOverlay } from './components/GameTutorialOverlay';
 import { Header } from './components/Header';
 import { QrShareModal } from './components/QrShareModal';
 import { RevealRuleModal } from './components/RevealRuleModal';
@@ -160,8 +161,14 @@ export default function App() {
       ? null
       : 'Missing Vite environment keys: set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY.'
   );
+  const [tutorialMode, setTutorialMode] = useState<'closed' | 'prompt' | 'active'>('closed');
+  const [driftTutorialPaneSignal, setDriftTutorialPaneSignal] = useState<{
+    pane: 'reels' | 'stream' | 'branch';
+    nonce: number;
+  } | null>(null);
 
   const userPressedBackRef = useRef(false);
+  const tutorialPromptedThisSessionRef = useRef<string | null>(null);
   const lastVaultUpdatedAtMsRef = useRef<number>((() => {
     const raw = localStorage.getItem('mchat_vault_updated_at');
     const parsed = raw ? Number(raw) : 0;
@@ -171,6 +178,41 @@ export default function App() {
   const brandHoldTimerRef = useRef<number | null>(null);
   const myEmail = currentUser ? currentUser.email.trim().toLowerCase() : '';
   const showSecurityControls = !controlsHideRule.hiddenByDefault || areControlsRevealed;
+  const uiShowSecurityControls = showSecurityControls || tutorialMode === 'active';
+
+  const markTutorialHandled = useCallback(() => {
+    if (myEmail) {
+      localStorage.setItem(`hyeon_tutorial_done:${myEmail}`, 'true');
+    }
+    setTutorialMode('closed');
+  }, [myEmail]);
+
+  const handleOpenTutorial = useCallback(() => {
+    setTutorialMode('active');
+  }, []);
+
+  // Automatically offer the game tutorial prompt once for unseen signed-in users after intro & when unlocked
+  useEffect(() => {
+    if (!myEmail || showIntro || isLocked) {
+      if (isLocked) {
+        setTutorialMode('closed');
+      }
+      return;
+    }
+
+    if (tutorialPromptedThisSessionRef.current === myEmail) {
+      return;
+    }
+
+    const alreadyDone = localStorage.getItem(`hyeon_tutorial_done:${myEmail}`) === 'true';
+    tutorialPromptedThisSessionRef.current = myEmail;
+    if (alreadyDone) return;
+
+    const timer = window.setTimeout(() => {
+      setTutorialMode((prev) => (prev === 'closed' ? 'prompt' : prev));
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [myEmail, showIntro, isLocked]);
 
   const toggleControlsRevealed = useCallback(() => {
     setAreControlsRevealed((prev) => !prev);
@@ -777,6 +819,8 @@ export default function App() {
     setSavedCamouflageHtml('');
     setIsCamouflageActive(false);
     setIsLocked(false);
+    setTutorialMode('closed');
+    tutorialPromptedThisSessionRef.current = null;
   }, []);
 
   // Verify any cached browser user still exists in public.profiles; if the DB was wiped, open Create Account screen
@@ -1045,7 +1089,7 @@ export default function App() {
           revealRule={revealRule}
           chatMaskingConfig={activeChatMaskingConfig}
           isCamouflageActive={isCamouflageActive}
-          showSecurityControls={showSecurityControls}
+          showSecurityControls={uiShowSecurityControls}
           errorToast={errorToast}
           onDismissError={() => setErrorToast(null)}
           onSelectContact={handleSelectContact}
@@ -1069,6 +1113,8 @@ export default function App() {
           onLockScreen={handleLockScreen}
           onOpenQr={() => setIsQrModalOpen(true)}
           onSwitchToNormal={() => handleModeChange('normal')}
+          onOpenTutorial={handleOpenTutorial}
+          tutorialPaneSignal={driftTutorialPaneSignal}
           onLogout={handleLogout}
           onBrandClick={handleBrandClick}
           onBrandHoldStart={handleBrandHoldStart}
@@ -1083,10 +1129,11 @@ export default function App() {
             onLogout={handleLogout}
             onOpenQr={() => setIsQrModalOpen(true)}
             isCamouflageActive={isCamouflageActive}
-            showSecurityControls={showSecurityControls}
+            showSecurityControls={uiShowSecurityControls}
             onOpenCamouflage={() => setIsCamouflageModalOpen(true)}
             onLockScreen={handleLockScreen}
             onSwitchToDrift={() => handleModeChange('drift')}
+            onOpenTutorial={handleOpenTutorial}
             onBrandClick={handleBrandClick}
             onBrandHoldStart={handleBrandHoldStart}
             onBrandHoldEnd={handleBrandHoldEnd}
@@ -1100,7 +1147,7 @@ export default function App() {
               activeChatEmail={activeChatEmail}
               myEmail={myEmail}
               knownProfiles={knownProfiles}
-              showSecurityControls={showSecurityControls}
+              showSecurityControls={uiShowSecurityControls}
               onSelectContact={handleSelectContact}
               onStartNewChat={handleStartNewChat}
               onCreateNormalGroup={handleCreateNormalGroup}
@@ -1116,7 +1163,7 @@ export default function App() {
               messages={activeMessages}
               revealRule={revealRule}
               chatMaskingConfig={activeChatMaskingConfig}
-              showSecurityControls={showSecurityControls}
+              showSecurityControls={uiShowSecurityControls}
               onSecretKeywordInput={handleSecretKeywordInput}
               onOpenRevealRule={() => setIsRevealRuleModalOpen(true)}
               onOpenApiKey={() => setIsApiKeyModalOpen(true)}
@@ -1215,6 +1262,23 @@ export default function App() {
           });
         }}
       />
+
+      {currentUser && !showIntro && !(isCamouflageActive && isLocked && savedCamouflageHtml) && (
+        <GameTutorialOverlay
+          mode={tutorialMode}
+          uiMode={uiMode}
+          hasActiveChat={Boolean(activeChatEmail)}
+          controlsHiddenByDefault={!showSecurityControls}
+          revealRuleSummary={revealRule.summary}
+          controlsHideSummary={controlsHideRule.summary}
+          onStartTutorial={() => setTutorialMode('active')}
+          onSkipTutorial={markTutorialHandled}
+          onFinishTutorial={markTutorialHandled}
+          onRequestDriftPane={(pane) =>
+            setDriftTutorialPaneSignal({ pane, nonce: Date.now() })
+          }
+        />
+      )}
 
       {showIntro && !(currentUser && isCamouflageActive && isLocked && savedCamouflageHtml) && (
         <CinematicIntro onComplete={() => setShowIntro(false)} />

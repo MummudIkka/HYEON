@@ -3,6 +3,7 @@ import {
   ArrowUp,
   Eye,
   EyeOff,
+  Gamepad2,
   GitBranch,
   Heart,
   KeyRound,
@@ -68,6 +69,8 @@ interface DriftWorkspaceProps {
   onLockScreen: () => void;
   onOpenQr: () => void;
   onSwitchToNormal: () => void;
+  onOpenTutorial?: () => void;
+  tutorialPaneSignal?: { pane: 'reels' | 'stream' | 'branch'; nonce: number } | null;
   onLogout: () => void;
   onBrandClick?: () => void;
   onBrandHoldStart?: () => void;
@@ -128,6 +131,8 @@ export const DriftWorkspace: React.FC<DriftWorkspaceProps> = ({
   onLockScreen,
   onOpenQr,
   onSwitchToNormal,
+  onOpenTutorial,
+  tutorialPaneSignal,
   onLogout,
   onBrandClick,
   onBrandHoldStart,
@@ -202,6 +207,12 @@ export const DriftWorkspace: React.FC<DriftWorkspaceProps> = ({
     },
     [me, myDisplayName, isGroupChat, activeChatDisplayName, chatMaskingConfig.enabled, resolvedGroupMembers, knownProfiles]
   );
+
+  useEffect(() => {
+    if (tutorialPaneSignal?.pane) {
+      setMobilePane(tutorialPaneSignal.pane);
+    }
+  }, [tutorialPaneSignal]);
 
   useEffect(() => {
     const timers = timersRef.current;
@@ -499,6 +510,7 @@ export const DriftWorkspace: React.FC<DriftWorkspaceProps> = ({
           text: m.cover_message.trim(),
           senderName: isGroupChat ? resolveSenderDisplay(sender) : undefined,
           timestamp: ts,
+          createdAtIso: m.created_at || undefined,
         };
       });
 
@@ -734,6 +746,7 @@ export const DriftWorkspace: React.FC<DriftWorkspaceProps> = ({
       >
         <button
           type="button"
+          data-tour="drift-brand"
           onClick={onBrandClick}
           onPointerDown={onBrandHoldStart}
           onPointerUp={onBrandHoldEnd}
@@ -743,34 +756,48 @@ export const DriftWorkspace: React.FC<DriftWorkspaceProps> = ({
         >
           Drift
         </button>
-        <div className="flex items-center gap-1 bg-[#1b1613] p-1 rounded-lg border border-[#2c2520]">
-          <button
-            type="button"
-            onClick={() => setMobilePane('reels')}
-            className={`px-2.5 py-1 rounded text-xs font-medium cursor-pointer ${
-              mobilePane === 'reels' ? 'bg-[#d4532b] text-white' : 'text-[#9c8f84]'
-            }`}
-          >
-            Reels
-          </button>
-          <button
-            type="button"
-            onClick={() => setMobilePane('stream')}
-            className={`px-2.5 py-1 rounded text-xs font-medium cursor-pointer ${
-              mobilePane === 'stream' ? 'bg-[#d4532b] text-white' : 'text-[#9c8f84]'
-            }`}
-          >
-            Stream
-          </button>
-          <button
-            type="button"
-            onClick={() => setMobilePane('branch')}
-            className={`px-2.5 py-1 rounded text-xs font-medium cursor-pointer ${
-              mobilePane === 'branch' ? 'bg-[#d4532b] text-white' : 'text-[#9c8f84]'
-            }`}
-          >
-            Side-thread
-          </button>
+        <div className="flex items-center gap-1.5">
+          {showSecurityControls && onOpenTutorial && (
+            <button
+              type="button"
+              onClick={onOpenTutorial}
+              aria-label="Open tutorial"
+              title="Open interactive tutorial"
+              className="min-h-[30px] px-2 py-1 rounded-lg bg-[#1b1613] border border-[#2c2520] hover:border-[#d4532b] text-[11px] font-medium text-[#cbbeb3] flex items-center gap-1 cursor-pointer"
+            >
+              <Gamepad2 className="w-3.5 h-3.5 text-[#d4532b]" />
+              <span>Tour</span>
+            </button>
+          )}
+          <div className="flex items-center gap-1 bg-[#1b1613] p-1 rounded-lg border border-[#2c2520]">
+            <button
+              type="button"
+              onClick={() => setMobilePane('reels')}
+              className={`px-2.5 py-1 rounded text-xs font-medium cursor-pointer ${
+                mobilePane === 'reels' ? 'bg-[#d4532b] text-white' : 'text-[#9c8f84]'
+              }`}
+            >
+              Reels
+            </button>
+            <button
+              type="button"
+              onClick={() => setMobilePane('stream')}
+              className={`px-2.5 py-1 rounded text-xs font-medium cursor-pointer ${
+                mobilePane === 'stream' ? 'bg-[#d4532b] text-white' : 'text-[#9c8f84]'
+              }`}
+            >
+              Stream
+            </button>
+            <button
+              type="button"
+              onClick={() => setMobilePane('branch')}
+              className={`px-2.5 py-1 rounded text-xs font-medium cursor-pointer ${
+                mobilePane === 'branch' ? 'bg-[#d4532b] text-white' : 'text-[#9c8f84]'
+              }`}
+            >
+              Side-thread
+            </button>
+          </div>
         </div>
       </div>
 
@@ -783,7 +810,7 @@ export const DriftWorkspace: React.FC<DriftWorkspaceProps> = ({
         >
           <div className="p-4 sm:p-5 space-y-6">
             {/* Brand Header */}
-            <div className="flex items-start justify-between gap-2">
+            <div data-tour="drift-brand" className="flex items-start justify-between gap-2">
               <div>
                 <button
                   type="button"
@@ -809,7 +836,7 @@ export const DriftWorkspace: React.FC<DriftWorkspaceProps> = ({
             </div>
 
             {/* Active Reels / Contacts */}
-            <div className="space-y-2.5">
+            <div data-tour="drift-reels" className="space-y-2.5">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-medium text-[#9c8f84]">Active reels</span>
                 <button
@@ -999,7 +1026,7 @@ export const DriftWorkspace: React.FC<DriftWorkspaceProps> = ({
             </div>
 
             {/* Decay Window */}
-            <div className="space-y-2 pt-2 border-t border-[#221c18]">
+            <div data-tour="drift-decay" className="space-y-2 pt-2 border-t border-[#221c18]">
               <div className="flex items-center justify-between text-xs">
                 <span className="text-[#9c8f84]">Decay window</span>
                 <span className="font-drift-mono text-[#8f8277]">{decayHours}h lifespan</span>
@@ -1026,7 +1053,7 @@ export const DriftWorkspace: React.FC<DriftWorkspaceProps> = ({
             </div>
 
             {/* Time Drift Preview Slider */}
-            <div className="space-y-2 pt-2 border-t border-[#221c18]">
+            <div data-tour="drift-slider" className="space-y-2 pt-2 border-t border-[#221c18]">
               <div className="flex items-center justify-between text-xs">
                 <span className="text-[#9c8f84]">Time drift preview</span>
                 <span className="font-drift-mono text-[#d4532b]">{driftPreviewLabel}</span>
@@ -1054,7 +1081,7 @@ export const DriftWorkspace: React.FC<DriftWorkspaceProps> = ({
           </div>
 
           {/* Bottom Studio Utilities */}
-          <div className="p-4 sm:p-5 border-t border-[#221c18] space-y-2.5 text-xs">
+          <div data-tour="drift-utilities" className="p-4 sm:p-5 border-t border-[#221c18] space-y-2.5 text-xs">
             <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-[#9c8f84]">
               <button
                 type="button"
@@ -1067,6 +1094,17 @@ export const DriftWorkspace: React.FC<DriftWorkspaceProps> = ({
 
               {showSecurityControls && (
                 <>
+                  {onOpenTutorial && (
+                    <button
+                      type="button"
+                      onClick={onOpenTutorial}
+                      className="hover:text-[#f6f0ea] flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Gamepad2 className="w-3.5 h-3.5 text-[#d4532b]" />
+                      <span>Tutorial</span>
+                    </button>
+                  )}
+
                   <button
                     type="button"
                     onClick={onOpenRevealRule}
@@ -1084,18 +1122,16 @@ export const DriftWorkspace: React.FC<DriftWorkspaceProps> = ({
                     <KeyRound className="w-3.5 h-3.5 text-[#d4532b]" />
                     <span>Change API Key</span>
                   </button>
-                </>
-              )}
 
-              {showSecurityControls && (
-                <button
-                  type="button"
-                  onClick={onOpenCamouflage}
-                  className="hover:text-[#f6f0ea] flex items-center gap-1.5 cursor-pointer"
-                >
-                  <Shield className="w-3.5 h-3.5 text-[#d4532b]" />
-                  <span>Camouflage</span>
-                </button>
+                  <button
+                    type="button"
+                    onClick={onOpenCamouflage}
+                    className="hover:text-[#f6f0ea] flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Shield className="w-3.5 h-3.5 text-[#d4532b]" />
+                    <span>Camouflage</span>
+                  </button>
+                </>
               )}
 
               {showSecurityControls && isCamouflageActive && (
@@ -1155,7 +1191,7 @@ export const DriftWorkspace: React.FC<DriftWorkspaceProps> = ({
                   : 'Ephemeral studio notes'}
               </p>
             </div>
-            <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
+            <div data-tour="drift-controls" className="flex items-center gap-2 sm:gap-2.5 shrink-0">
               {showSecurityControls && activeChatEmail && onOpenMaskingSetup && (
                 <button
                   type="button"
@@ -1200,7 +1236,7 @@ export const DriftWorkspace: React.FC<DriftWorkspaceProps> = ({
             </div>
           </header>
 
-          <div className="flex-1 overflow-y-auto px-4 sm:px-8 py-6 space-y-5">
+          <div data-tour="drift-stream" className="flex-1 overflow-y-auto px-4 sm:px-8 py-6 space-y-5">
             {!activeChatEmail ? (
               <div className="h-full flex items-center justify-center text-center">
                 <p className="text-sm text-[#8f8277] max-w-sm">
@@ -1442,7 +1478,7 @@ export const DriftWorkspace: React.FC<DriftWorkspaceProps> = ({
           </div>
 
           {/* Bottom Passing Note Composer */}
-          <div className="px-4 sm:px-6 py-3.5 border-t border-[#27201c] bg-[#14110f] shrink-0">
+          <div data-tour="drift-composer" className="px-4 sm:px-6 py-3.5 border-t border-[#27201c] bg-[#14110f] shrink-0">
             <form
               onSubmit={handleSendNote}
               className="max-w-2xl mx-auto rounded-full bg-[#1a1512] border border-[#2e2620] focus-within:border-[#d4532b] px-2 py-1.5 flex items-center gap-2"
@@ -1507,6 +1543,7 @@ export const DriftWorkspace: React.FC<DriftWorkspaceProps> = ({
 
         {/* RIGHT COLUMN: Side-thread Branch Panel */}
         <aside
+          data-tour="drift-side-thread"
           className={`${
             mobilePane === 'branch' ? 'flex' : 'hidden'
           } lg:flex w-full lg:w-[330px] shrink-0 border-l border-[#27201c] bg-[#14110f] flex-col`}

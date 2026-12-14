@@ -111,6 +111,7 @@ export async function generateMchatCoverMessage(
         text: clean,
         senderName: item.senderName,
         timestamp: item.timestamp,
+        createdAtIso: item.createdAtIso,
       });
       recentTexts.push(clean);
     }

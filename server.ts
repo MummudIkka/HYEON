@@ -482,6 +482,7 @@ app.post('/api/gemini/generate-cover', async (req: Request, res: Response) => {
       speaker: string;
       text: string;
       timestamp?: string;
+      createdAtMs?: number;
     }> = [];
     if (Array.isArray(recentHistory) && recentHistory.length > 0) {
       for (const item of recentHistory.slice(-24)) {
@@ -495,11 +496,14 @@ app.post('/api/gemini/generate-cover', async (req: Request, res: Response) => {
             typeof item.timestamp === 'string' && item.timestamp.trim()
               ? item.timestamp.trim()
               : undefined;
+          const parsedMs =
+            typeof item.createdAtIso === 'string' ? Date.parse(item.createdAtIso) : NaN;
           historyTurns.push({
             role,
             speaker,
             text: item.text.trim(),
             timestamp,
+            createdAtMs: Number.isFinite(parsedMs) ? parsedMs : undefined,
           });
         }
       }
@@ -611,6 +615,27 @@ app.post('/api/gemini/generate-cover', async (req: Request, res: Response) => {
     }
     const partnerRepliedAtAll = historyTurns.some((t) => t.role === 'THEM');
 
+    const elapsedSinceLastMs =
+      lastTurn?.createdAtMs !== undefined
+        ? Math.max(0, nowDate.getTime() - lastTurn.createdAtMs)
+        : null;
+    const elapsedLabel =
+      elapsedSinceLastMs === null
+        ? 'unknown gap'
+        : elapsedSinceLastMs < 120000
+        ? `${Math.max(1, Math.round(elapsedSinceLastMs / 1000))} seconds ago (SAME MINUTE — immediate rapid follow-up! Never claim you already finished a slow task or just scanned/uploaded something promised seconds ago; instead add a quick second thought, correction, extra question, or clarifying detail)`
+        : elapsedSinceLastMs < 3600000
+        ? `${Math.round(elapsedSinceLastMs / 60000)} minutes ago`
+        : `${Math.round(elapsedSinceLastMs / 3600000)} hour(s) ago`;
+
+    const recentWindowText = historyTurns
+      .slice(-3)
+      .map((t) => t.text.toLowerCase())
+      .join(' ');
+    const recentlyDiscussedNotes = /\b(notes?|pdf|scan|slides|worksheet|doc|drive|pages?)\b/.test(
+      recentWindowText
+    );
+
     const turnStateDirective =
       historyTurns.length === 0
         ? `SPEAKER TURN STATE: EMPTY CONVERSATION.
@@ -622,12 +647,14 @@ app.post('/api/gemini/generate-cover', async (req: Request, res: Response) => {
               ? `[THEM] HAS NOT REPLIED YET to your last ${unansweredMyTurns.length} message(s)!`
               : `[THEM] HAS NOT SENT A SINGLE MESSAGE IN THIS CHAT YET (${unansweredMyTurns.length} unanswered message(s) from [ME] on screen)!`
           }
+- Time elapsed since latest bubble: ${elapsedLabel}.
 - Unanswered messages already on screen from [ME]:
-${unansweredMyTurns.map((t) => `  * ${t.timestamp ? `(${t.timestamp}) ` : ''}"${t.text}"`).join('\n')}
+${unansweredMyTurns.map((t) => `  * ${t.timestamp ? `(${t.timestamp}) ` : ''}${t.text}`).join('\n')}
 - MANDATORY DOUBLE-TEXT RULE:
-  * Write a natural follow-up / addendum / second thought from [ME] that builds directly on [ME]'s own message(s) above (e.g., adding a quick detail they forgot, clarifying what they meant, attaching/mentioning notes they brought up, or adding a natural related local thought).
+  * Read every single unanswered message above carefully. Your next text MUST make total logical sense coming right after them at this exact time gap without repeating yourself.
+  * If you promised an action right after finishing up (like finishing two things or sending a file later) and only seconds/a couple minutes passed, do NOT contradict yourself by claiming you already sent it—instead ask a related follow-up question, add a detail you forgot, clarify a chapter/topic, or pivot naturally!
   * STRICTLY FORBIDDEN: NEVER output agreement or reaction phrases like "yeah", "sounds good", "that's a nice plan", "cool", "ok", "bet", "got it", "makes sense", "fair enough", "thanks", or anything pretending [THEM] just answered or suggested something!`
-        : `SPEAKER TURN STATE: [${lastTurn.speaker}] JUST SENT THE LATEST MESSAGE: "${lastTurn.text}".
+        : `SPEAKER TURN STATE: [${lastTurn.speaker}] JUST SENT THE LATEST MESSAGE (${elapsedLabel}): "${lastTurn.text}".
 - Directly answer, react to, or advance what [${lastTurn.speaker}] just said before adding anything new.`;
 
     const yesterdayLabel = new Date(nowDate.getTime() - 86400000).toLocaleDateString('en-US', {
@@ -645,9 +672,9 @@ ${unansweredMyTurns.map((t) => `  * ${t.timestamp ? `(${t.timestamp}) ` : ''}"${
           ]
         : isClassmatePersona
         ? [
-            `sharing or offering notes from class and asking about tomorrow's (${tomorrowLabel}) schedule in ${cleanRegion}`,
-            `mentioning a real nearby cafe/study spot in ${cleanRegion} and checking on class notes`,
-            `checking which chapter or worksheet is due next and offering a quick photo of notes`,
+            `sharing or asking about class notes and checking tomorrow's (${tomorrowLabel}) schedule in ${cleanRegion}`,
+            `mentioning a real nearby study spot or cafe in ${cleanRegion} and checking on class prep`,
+            `checking which chapter or topic is due next`,
           ]
         : isTeacherPersona
         ? [
@@ -675,9 +702,9 @@ ${unansweredMyTurns.map((t) => `  * ${t.timestamp ? `(${t.timestamp}) ` : ''}"${
     const toneDirective =
       cleanTone === 'professional'
         ? `TONE REGISTER: PROFESSIONAL.
-- Use authentic, crisp workplace/academic messaging tone (like Slack, Teams, or work SMS): clear phrasing, natural contractions allowed ("we'll", "didn't"), realistic project/schedule/meeting/calendar details, NO slang or sloppy texting.`
+- Use authentic, crisp workplace/academic messaging tone (like Slack, Teams, or work SMS): clear phrasing, natural contractions allowed, realistic project/schedule/meeting/calendar details, NO slang or sloppy texting.`
         : `TONE REGISTER: CASUAL REAL HUMAN.
-- Write like an actual person texting on their phone—natural contractions, casual flow, occasional imperfect capitalization or light conversational fragments ("wait", "yeah", "tbh", "did u"). NEVER sound like a polished AI paragraph.`;
+- Write like an actual person texting on their phone—natural contractions, casual lowercase/mixed rhythm, conversational flow. NEVER sound like a polished AI paragraph or recycled template.`;
 
     const ageVoiceDirective = cleanAge
       ? `AGE / VOICE PROFILE: "${cleanAge}". Match this exact age group's vocabulary, pacing, cultural references, and texting habits.`
@@ -687,12 +714,12 @@ ${unansweredMyTurns.map((t) => `  * ${t.timestamp ? `(${t.timestamp}) ` : ''}"${
 
     const genZDirective = isGenZVoice
       ? `GEN-Z CADENCE & SLANG:
-- Because this persona is a peer/classmate/Gen-Z voice in casual mode, write with genuine Gen-Z texting cadence: mostly lowercase or unforced casing, rapid conversational rhythm, and natural restraint (0 to 2 organic slang terms ONLY where natural, like "fr", "ngl", "lowkey", "bet", "rn", "tbh", "wdym", "wait no", "deadass", "valid"—NEVER force awkward slang stacks).`
+- Because this persona is a peer/classmate/Gen-Z voice in casual mode, write with genuine Gen-Z texting cadence: mostly lowercase or unforced casing, rapid conversational rhythm, and natural restraint (0 to 2 organic slang terms ONLY where natural—NEVER force awkward slang stacks).`
       : '';
 
     const groupDirective = isGroup
       ? `CHAT FORMAT: GROUP CHAT ("${cleanPartnerName}"${groupParticipantsText ? ` with ${groupParticipantsText}` : ''}).
-- [ME] is texting inside an active multi-person group thread. Address the group naturally ("guys", "y'all", "anyone", "who has...") or reply directly to the latest message while keeping everyone included.`
+- [ME] is texting inside an active multi-person group thread. Address the group naturally or reply directly to the latest message while keeping everyone included.`
       : `CHAT FORMAT: 1-ON-1 CHAT (${cleanSenderName} as [ME], messaging ${cleanPartnerName} as [THEM]).`;
 
     const providedBrief =
@@ -728,9 +755,8 @@ ${
     : `- VERIFIED LIVE LOCAL BRIEF: Unavailable right now — stick strictly to known calendar/time reality (${todayLabel}, ${timeLabel}, ${cleanRegion}) and the on-screen chat history.`
 }
 - ZERO-FABRICATION REALITY RULE (CRITICAL):
-  * NEVER invent or hallucinate unverified real-world claims!
-  * NEVER ask "did u see the match yesterday?", "crazy game last night", "enjoy the holiday tomorrow", or mention any specific festival, sports match, breaking news, or exam cancellation UNLESS it is EXPLICITLY confirmed in the VERIFIED LIVE LOCAL BRIEF above or already appeared in the chat transcript!
-  * NEVER invent fake restaurant/cafe names—only name a specific spot if it appears in the VERIFIED LIVE LOCAL BRIEF or earlier in the chat transcript (otherwise keep it natural like "that coffee place near us").`;
+  * NEVER invent or hallucinate unverified real-world claims (no fake matches yesterday, no fake holidays tomorrow, no fake breaking news).
+  * NEVER invent fake restaurant/cafe names—only name a specific spot if it appears in the VERIFIED LIVE LOCAL BRIEF or earlier in the chat transcript.`;
 
     const personaDirective = cleanPersona
       ? `USER-DEFINED RELATIONSHIP & MASKING PERSONA:
@@ -742,7 +768,9 @@ ${genZDirective}
 - Stay 100% faithful to this exact relationship, voice, vocabulary, and everyday world across every single message.
 ${
   isClassmatePersona
-    ? '- CLASSMATE REALISM & NOTES: Sound like an actual student texting on their phone. Whenever it fits naturally into the ongoing thread, include sending, attaching, sharing, or asking about class notes, notebook photos, study sheets, PDFs, or shared doc links (e.g. "just sent over the bio notes from earlier, lmk if page 2 is blurry"). Make note-sharing progressive—follow up if notes were promised earlier!'
+    ? recentlyDiscussedNotes
+      ? '- CLASSMATE REALISM (ANTI-REPETITION): Notes/PDFs/slides were ALREADY mentioned in the last 1-3 messages—DO NOT mention sending/attaching/scanning notes again right now! Talk naturally about something else a classmate would bring up next (e.g., asking which specific topic/chapter to focus on, complaining/commenting on the class/teacher, campus/local schedule, grabbing food/coffee, or correcting an earlier detail).'
+      : '- CLASSMATE REALISM: Sound like an actual student texting on their phone—classes, quizzes, campus/local timing, study spots, and occasionally sharing/asking about class notes when natural and not repeated back-to-back.'
     : isTeacherPersona
     ? '- TEACHER REALISM: Authentically academic yet human messaging (assignments, rubrics, office hours, reading pages, handouts, schedule changes).'
     : isRelativePersona
@@ -754,8 +782,7 @@ ${toneDirective}
 ${ageVoiceDirective}
 ${genZDirective}`;
 
-    const systemPrompt = `You write hyper-realistic, forensically indistinguishable everyday text messages in an ongoing real conversation. Even an FBI linguist inspecting the transcript from top to bottom must find zero AI telltales, zero logical contradictions, and 100% authentic human continuity.
-Your job is to output the NEXT single text message sent by [ME].
+    const systemPrompt = `You write hyper-realistic, forensically indistinguishable everyday text messages in an ongoing real conversation. Even an FBI linguist inspecting the entire chat history from top to bottom must find zero AI telltales, zero logical contradictions, zero repeated topics, and 100% authentic human continuity.
 
 ${personaDirective}
 
@@ -763,39 +790,72 @@ ${realWorldContextBlock}
 
 ${turnStateDirective}
 
-STRICT RULES:
-1. SCREEN CHECK & SPEAKER CONTINUITY (HIGHEST PRIORITY):
-   - Carefully inspect ALL previous messages on screen from top to bottom BEFORE writing.
-   - Obey the SPEAKER TURN STATE above 100%: if [THEM] has not replied since [ME]'s last message(s), NEVER sound like you are agreeing ("yeah sounds good", "nice plan", "ok cool") to a reply that does not exist on screen!
-   - Never repeat greetings, phrasing, or topics already covered on screen unless logically advancing them.
+OUTPUT REQUIREMENTS (JSON):
+First analyze the on-screen chat in "screenAnalysis", plan a coherent continuation in "continuityBridge", and write ONLY the natural plain-text message in "message":
+1. SCREEN CHECK & NON-CONTRADICTION:
+   - Your "message" MUST logically fit the exact timeline, promises, and unanswered streak on screen.
+   - NEVER repeat an action or phrase from the last 3 messages (e.g., never send notes twice, never contradict PDF vs scan or "later" vs "just sent" 10 seconds later).
+   - If [THEM] hasn't replied, NEVER act as if [THEM] answered or proposed a plan.
    - If the chat is empty, start naturally around: ${topicHint}.
-2. ANTI-DETECTION & ZERO-FABRICATION AUTHENTICITY:
-   - Never make easily disprovable claims (fake matches yesterday, fake holidays tomorrow, fake breaking news).
-   - Never use AI clichés ("just checking in", "hope you're doing well", "sounds great!", "let me know if you need anything", "I totally understand").
-   - Never output citations like [1], [2], URLs, or markdown links.
+2. ZERO-FABRICATION & ANTI-AI:
+   - Never fabricate unverified events or fake cafe names.
+   - Never use AI clichés or robotic politeness.
+   - No citations, URLs, timestamps, speaker prefixes, or surrounding quotes in "message".
 3. TOTAL SECRECY:
    - Match ONLY the hidden note's conversational weight (${lengthBucket}, ${isUrgent ? 'slightly time-sensitive tone' : 'relaxed everyday tone'}).
-   - COMPLETELY IGNORE every actual word, name, number, or meaning inside the hidden note. Zero leakage.
-4. FORMAT:
-   - Output ONLY the single plain text message string (no "[ME]:", no timestamps, no speaker prefix, no quotes, no options).`;
+   - COMPLETELY IGNORE every actual word, name, number, or meaning inside the hidden note. Zero leakage.`;
 
     const promptContent =
       historyTurns.length > 0
-        ? `ON-SCREEN CONVERSATION TRANSCRIPT (READ EVERY LINE & SPEAKER CAREFULLY):\n${recentTextsList}\n\nLatest speaker on screen: [${lastTurn.speaker}]${
+        ? `ON-SCREEN CONVERSATION TRANSCRIPT (READ EVERY MESSAGE & TIMESTAMP CAREFULLY):\n${recentTextsList}\n\nLatest speaker on screen: [${lastTurn.speaker}] (${elapsedLabel})${
             lastTurn.role === 'ME'
-              ? ` ([THEM] HAS NOT REPLIED YET — double-text ONLY from [ME], NO fake agreement!)`
+              ? ` — [THEM] HAS NOT REPLIED YET!`
               : ''
-          }.\nHidden note conversational profile: ${lengthBucket}, tone=${isUrgent ? 'time-sensitive' : cleanTone}.\nHidden note (IGNORE literal meaning completely, match ONLY tone/length): "${secretPayload}"\n\nWrite ONLY the next continuous, hyper-realistic text message from [ME]:`
-        : `No messages on screen yet.\nHidden note conversational profile: ${lengthBucket}, tone=${isUrgent ? 'time-sensitive' : cleanTone}.\nHidden note (IGNORE literal meaning completely, match ONLY tone/length): "${secretPayload}"\n\nWrite ONLY one natural, hyper-realistic opening text message from [ME] fitting the persona and ${cleanRegion} context (${topicHint}):`;
+          }\nHidden note conversational profile: ${lengthBucket}, tone=${isUrgent ? 'time-sensitive' : cleanTone}.\nHidden note (IGNORE literal meaning completely, match ONLY tone/length): "${secretPayload}"\n\nReturn JSON with screenAnalysis, continuityBridge, and the next hyper-realistic human text message from [ME]:`
+        : `No messages on screen yet.\nHidden note conversational profile: ${lengthBucket}, tone=${isUrgent ? 'time-sensitive' : cleanTone}.\nHidden note (IGNORE literal meaning completely, match ONLY tone/length): "${secretPayload}"\n\nReturn JSON with screenAnalysis, continuityBridge, and one natural opening text message from [ME] fitting the persona and ${cleanRegion} context (${topicHint}):`;
 
+    const { Type } = await loadGenAiModule();
     const { text, modelUsed } = await generateWithModelFallback(
       client,
       promptContent,
-      { systemInstruction: systemPrompt },
-      { attemptTimeoutMs: 7500, apiKey: userApiKey }
+      {
+        systemInstruction: systemPrompt,
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            screenAnalysis: {
+              type: Type.STRING,
+              description:
+                'Brief analysis of the last few visible messages, who spoke last, whether partner replied, open promises/topics, and elapsed time.',
+            },
+            continuityBridge: {
+              type: Type.STRING,
+              description:
+                'How the next message naturally continues or advances the exact on-screen thread without repetition, contradiction, or fake replies.',
+            },
+            message: {
+              type: Type.STRING,
+              description: 'Only the single hyper-realistic plain-text message from [ME].',
+            },
+          },
+          required: ['screenAnalysis', 'continuityBridge', 'message'],
+        },
+      },
+      { attemptTimeoutMs: 8000, apiKey: userApiKey }
     );
 
-    const coverText = cleanGroundedCoverText(text);
+    let extractedMessage = '';
+    try {
+      const parsed = JSON.parse(stripJsonCodeFence(text));
+      if (typeof parsed?.message === 'string' && parsed.message.trim()) {
+        extractedMessage = parsed.message.trim();
+      }
+    } catch {
+      extractedMessage = text;
+    }
+
+    const coverText = cleanGroundedCoverText(extractedMessage);
 
     if (!coverText) {
       res.status(500).json({ error: 'Gemini returned an empty cover response.' });

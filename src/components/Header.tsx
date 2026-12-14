@@ -1,5 +1,5 @@
 import React from 'react';
-import { AlertCircle, GitBranch, Lock, LogOut, QrCode, Shield, X } from 'lucide-react';
+import { AlertCircle, Gamepad2, GitBranch, Lock, LogOut, QrCode, Shield, X } from 'lucide-react';
 import { isDbConfigured } from '../supabaseClient.js';
 import { MchatUser } from '../types';
 
@@ -12,6 +12,7 @@ interface HeaderProps {
   onOpenCamouflage: () => void;
   onLockScreen: () => void;
   onSwitchToDrift?: () => void;
+  onOpenTutorial?: () => void;
   onBrandClick?: () => void;
   onBrandHoldStart?: () => void;
   onBrandHoldEnd?: () => void;
@@ -29,6 +30,7 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenCamouflage,
   onLockScreen,
   onSwitchToDrift,
+  onOpenTutorial,
   onBrandClick,
   onBrandHoldStart,
   onBrandHoldEnd,
@@ -45,6 +47,7 @@ export const Header: React.FC<HeaderProps> = ({
         <div className="flex items-center gap-2.5 sm:gap-4 min-w-0">
           <button
             type="button"
+            data-tour="brand-trigger"
             onClick={onBrandClick}
             onPointerDown={onBrandHoldStart}
             onPointerUp={onBrandHoldEnd}
@@ -80,6 +83,7 @@ export const Header: React.FC<HeaderProps> = ({
           {currentUser && onSwitchToDrift && (
             <button
               type="button"
+              data-tour="mode-switch"
               onClick={onSwitchToDrift}
               className="min-h-[38px] px-2.5 sm:px-3 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-medium text-slate-200 flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
@@ -89,9 +93,22 @@ export const Header: React.FC<HeaderProps> = ({
             </button>
           )}
 
+          {currentUser && showSecurityControls && onOpenTutorial && (
+            <button
+              type="button"
+              onClick={onOpenTutorial}
+              title="Open interactive game-style tutorial"
+              className="min-h-[38px] px-2.5 sm:px-3 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-medium text-slate-200 flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Gamepad2 className="w-3.5 h-3.5 text-purple-300 shrink-0" />
+              <span className="hidden md:inline">Tutorial</span>
+            </button>
+          )}
+
           {currentUser && showSecurityControls && (
             <button
               type="button"
+              data-tour="camouflage-btn"
               onClick={onOpenCamouflage}
               className={`min-h-[38px] px-2.5 sm:px-3 py-1.5 rounded-lg border text-xs font-medium flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 isCamouflageActive
@@ -119,6 +136,7 @@ export const Header: React.FC<HeaderProps> = ({
 
           <button
             type="button"
+            data-tour="qr-btn"
             onClick={onOpenQr}
             className="min-h-[38px] px-2.5 sm:px-3 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-medium text-slate-200 flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
